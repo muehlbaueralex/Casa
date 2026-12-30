@@ -1,0 +1,19 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with: {node-version: 24, cache: npm, cache-dependency-path: casa/frontend/package-lock.json}
+      - run: npm ci && npm test && npm run build
+        working-directory: casa/frontend
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.14'}
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --project casa
+      - run: uv run --project casa pytest casa/test -v
+      - run: uv run --project casa ruff check casa/app casa/test scripts
+      - run: python3 scripts/check_version.py
+      - run: python3 scripts/perf_check.py
