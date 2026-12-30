@@ -100,3 +100,24 @@ test("live pill states", () => {
   assert.equal(livePill("connecting"), "VERBINDE …");
   assert.equal(livePill("failed"), "SNAPSHOT");
 });
+
+import { subline, weatherLabel } from "../src/logic.js";
+
+test("subline has no alarm/lamp duplicates, only unique facts", () => {
+  const state = { mode: "home", temp: 22, lights_on: 5,
+    alarm: { state: "disarmed" },
+    contacts: [{ name: "Terrassentür", kind: "door", open: true }] };
+  assert.equal(subline({ ...state, weather: { temp: 7.7, condition: "rainy" } }),
+    "22,0° drinnen · Draußen 7,7° · Regen");
+  assert.match(subline({ ...state, mode: "away",
+    mode_since: "2026-12-30T10:40:00Z" }), /^Seit \d{2}:\d{2} · 22,0° drinnen$/);
+  assert.equal(subline({ mode: "home", temp: null }), "");
+});
+
+test("weather label is German, unknown condition omitted", () => {
+  assert.equal(weatherLabel({ temp: 7.7, condition: "rainy" }),
+    "Draußen 7,7° · Regen");
+  assert.equal(weatherLabel({ temp: 7.7, condition: "exceptional" }),
+    "Draußen 7,7°");
+  assert.equal(weatherLabel(null), "");
+});

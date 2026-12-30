@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.1
+
+- Overview variant A: two-line headline, weather and indoor
+  temperature together in the meta line on top, actions directly
+  under the presence pills (never bottom-aligned), neutral grey
+  avatars, real gear icon for settings, white primary card.
+
+- Cameras are always reachable: a camera icon in the overview
+  header (next to settings) opens the camera grid in every house
+  mode. Before, the entry only existed as an action card while
+  away. The away card stays as contextual emphasis. No cameras
+  discovered, no icon.
+- Overview redundancy cut: no mode eyebrow (headline + primary
+  action + presence carry the mode), subline only indoor
+  temperature (plus "Seit …" while away) instead of repeating
+  alarm state and lamp count from their cards, and no calm
+  "Keine Ausnahmen" status line — the status section shows
+  exceptions only, otherwise the footer weather (now German,
+  "Draußen 7,7° · Regen") is the one quiet fact.
+
 ## 0.2.0
 
 - Live view in the camera detail: native HA/Ring WebRTC, signaling

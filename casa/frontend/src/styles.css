@@ -8,14 +8,12 @@ header .name{font-size:20px;font-weight:650;letter-spacing:-.02em}
 .gear{width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.08);display:grid;place-items:center;color:#d6d6da;backdrop-filter:blur(8px)}
 svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .status{margin-top:26px}
-.kicker{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#8e8e93}
-h1{font-size:34px;line-height:1.12;font-weight:700;letter-spacing:-.03em;margin-top:8px}
+h1{font-size:34px;line-height:1.12;font-weight:700;letter-spacing:-.03em}
 h1 .dim,.big .dim{color:#8e8e93}
 .sub{margin-top:10px;font-size:16px;color:#aeaeb2;line-height:1.4}
 .presence{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap}
 .person{display:flex;align-items:center;gap:8px;background:#1c1c1e;border-radius:999px;padding:8px 14px 8px 8px;font-size:14px;font-weight:600}
-.avatar{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:#000;background:#ffd60a}
-.person:nth-child(2) .avatar{background:#64d2ff}
+.avatar{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;background:#3a3a3c}
 .person.away{color:#8e8e93}.person.away .avatar{background:#3a3a3c;color:#aeaeb2}
 .dot{width:7px;height:7px;border-radius:50%;background:#30d158}.away .dot{background:#636366}
 h2{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#8e8e93;margin:28px 0 10px}
@@ -88,3 +86,4 @@ footer{margin-top:auto;padding-top:14px;display:flex;justify-content:space-betwe
 .live.failed i{background:#8e8e93}
 .live-sim{position:absolute;inset:0;background:linear-gradient(160deg,#2e4a3a,#16241c 55%,#0d1511);animation:livepan 6s ease-in-out infinite alternate}
 @keyframes livepan{from{transform:scale(1)}to{transform:scale(1.08)}}
+.head-actions{display:flex;gap:8px}

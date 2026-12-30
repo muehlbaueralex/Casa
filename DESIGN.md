@@ -19,7 +19,7 @@ mode across alarm, lights and heating.
 
 1. **Zuhause** — "Alles in Ordnung. Du bist zu Hause." Presence
    pills, actions Verlassen (primary) / Alarm / Alles aus /
-   Nacht, calm status line, weather + waste footer.
+   Nacht, meta line with indoor/outdoor temperature.
 2. **Abwesend** — "Niemand zu Hause. Haus ist gesichert." Since
    when, Ankommen primary, checklist fulfilled.
 3. **Nacht** — "Gute Nacht. Haus ist ruhig." Alarm Zuhause,
@@ -50,21 +50,42 @@ mode across alarm, lights and heating.
   Pills/toggles/buttons-pill fully round, icon buttons 36×36
   glass circles. No emojis; inline SVG line icons.
 - Header: top spacing 12 px, row 36 px, title 20 px/650.
-  Overview: app name left, settings gear right. Detail screens:
+  Overview: app name left, camera icon + settings gear right —
+  cameras are always reachable in every mode, not only via the
+  away action card (0.2.1; a status row variant was mocked and
+  rejected as too heavy). No cameras discovered, no icon. Detail screens:
   back arrow top-left, no X. Flow/settings screens: X top-right.
   Back is a navigation stack — it returns to the previous screen
   (camera detail → camera overview, or → exception when opened
   from there), never blindly home; X resets to the overview (0.1.2).
   (Family convention from Climara/Huely.)
-- Status block: kicker (mode, uppercase 13 px), headline 34 px
-  with dimmed second line, sub line 16 px grey, presence pills.
+- Status block: headline 34 px with dimmed second line, sub line
+  16 px grey, presence pills. No mode kicker/eyebrow (0.2.1):
+  the mode reads from headline + primary action + presence
+  ("Du bist zu Hause" + Verlassen, "Niemand zu Hause" +
+  Ankommen, "Gute Nacht" + Aufstehen); an eyebrow repeating it
+  was redundant. The subline carries only facts no card already
+  states — indoor temperature and weather on top in one meta
+  line ("22,0° drinnen · Draußen 7,7° · Regen", and "Seit …"
+  while away), never alarm state or lamp count, which live on
+  their action cards. Presence avatars are neutral grey, the
+  settings icon is a real gear (a spoked sun read as weather),
+  actions sit directly under the pills at the top — whitespace
+  below them is intentional, cards are never bottom-aligned
+  (variant A, chosen 2026-12-30).
 - Actions: 2×2 grid, min-height 104 px, icon circle, label
   17 px/650, sub 13 px. Primary = white card; active = green
   tint. Context-aware: the primary action is the next sensible
   step (Verlassen at home, Ankommen away, Aufstehen at night).
 - Rows: grouped card, 15 px, icon circle, title + sub, state or
   chevron right. Warn = orange tint, alert = red, ok = green.
-- Footer: two quiet facts (weather, waste), 12 px grey.
+- Footer: only waste when due, 12 px grey; weather moved into
+  the meta line on top (0.2.1 variant A). Weather is German;
+  HA's English condition enums never reach the UI, unknown
+  conditions are omitted. There is no calm "Keine Ausnahmen …"
+  status line (0.2.1) — the status section exists only for
+  exceptions (or an open contact below the exception
+  threshold); when all is calm the headline already said so.
 - **No scrolling** on overview/detail at 390×844; whitespace is
   intentional — nothing to do means nothing to show. Weather and
   waste live in the footer, not as cards.

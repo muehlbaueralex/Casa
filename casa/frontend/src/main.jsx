@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { agoLabel, alarmLabel, alarmRejectToast, checklist, contactKind,
-         fmtTemp, headline, lightsAction, livePill, motionLabel,
+         headline, lightsAction, livePill, motionLabel,
          openContacts, openLabel,
-         navBack, navCurrent, navPush, pollInterval, subline, timeLabel } from "./logic.js";
+         navBack, navCurrent, navPush, pollInterval, subline, timeLabel,
+         } from "./logic.js";
 
 const I = {
   home: <><path d="M3 11 12 3l9 8" /><path d="M5 10v10h14V10" /></>,
@@ -23,7 +24,7 @@ const I = {
   siren: <><path d="M6 16v-4a6 6 0 0 1 12 0v4" /><path d="M4 16h16v3H4z" /></>,
   thermo: <path d="M10 4a2 2 0 0 1 4 0v9.3a4.5 4.5 0 1 1-4 0Z" />,
   person: <><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 5-5.5 8-5.5s6.5 1.5 8 5.5" /></>,
-  gear: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M19.5 4.5l-2 2M6.5 17.5l-2 2" /></>,
+  gear: <><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.1.1a2 2 0 0 1-2 .2l-.2-.1a2 2 0 0 0-2.8 1.4l-.1.4a2 2 0 0 0 .7 2.3l.1.1a2 2 0 0 1 .7 1.9v.2a2 2 0 0 1-.7 1.9l-.1.1a2 2 0 0 0-.7 2.3l.1.4a2 2 0 0 0 2.8 1.4l.2-.1a2 2 0 0 1 2 .2l.1.1a2 2 0 0 1 1 1.7V20a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.1-.1a2 2 0 0 1 2-.2l.2.1a2 2 0 0 0 2.8-1.4l.1-.4a2 2 0 0 0-.7-2.3l-.1-.1a2 2 0 0 1-.7-1.9v-.2a2 2 0 0 1 .7-1.9l.1-.1a2 2 0 0 0 .7-2.3l-.1-.4a2 2 0 0 0-2.8-1.4l-.2.1a2 2 0 0 1-2-.2l-.1-.1a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2Z" /><circle cx="12" cy="12" r="3" /></>,
 };
 const Icon = ({ n }) => <svg viewBox="0 0 24 24">{I[n]}</svg>;
 const api = (path) => `${location.pathname.replace(/\/?$/, "/")}${path}`;
@@ -292,7 +293,6 @@ function Overview({ state, go, act, toast }) {
   const lights = lightsAction(state);
   const lightsBtn = ["bulb", lights.title, lights.sub, "",
     () => act(lights.action)];
-  const modeLabel = { home: "Zuhause", away: "Abwesend", night: "Nacht" }[state.mode];
   const actions = state.mode === "away" ? [
     ["home", "Ankommen", "Alarm aus, Licht an", "primary", () => go("arrive")],
     ["shield", "Alarm", alarmLabel(state.alarm?.state), "active", () => go("alarm")],
@@ -318,12 +318,18 @@ function Overview({ state, go, act, toast }) {
   return (
     <>
       <header><div className="name">Casa</div>
-        <button className="gear" onClick={() => go("settings")} aria-label="Einstellungen">
-          <Icon n="gear" /></button></header>
+        <div className="head-actions">
+          {state.cameras.length > 0 && (
+            <button className="gear" onClick={() => go("cameras")}
+              aria-label={`Kameras, ${state.cameras.length} Kameras`}>
+              <Icon n="cam" /></button>
+          )}
+          <button className="gear" onClick={() => go("settings")} aria-label="Einstellungen">
+            <Icon n="gear" /></button>
+        </div></header>
       <div className="status">
-        <div className="kicker">{modeLabel}</div>
         <h1>{h1}<br /><span className="dim">{h2}</span></h1>
-        <div className="sub">{subline(state)}</div>
+        {subline(state) && <div className="sub">{subline(state)}</div>}
         <Persons persons={state.persons} />
         {state.suggestion === "arrive" && (
           <button className="suggest" onClick={() => go("arrive")}>
@@ -340,30 +346,25 @@ function Overview({ state, go, act, toast }) {
           </button>
         ))}
       </div>
-      <h2>{state.exceptions.length ? "Ausnahmen" : "Status"}</h2>
-      {state.exceptions.length ? (
-        <div className="rows exc-scroll">
-          {state.exceptions.map((e) => (
-            <Row key={e.id} icon={excIcon(e)} title={e.title}
-              cls={e.kind === "motion" ? "alert" : e.kind === "contact" ? "warn" : ""}
-              sub={`${e.sub}${e.at ? ` · ${agoLabel(e.at)}` : ""}`}
-              right={<div className="chev">›</div>}
-              onClick={() => go("exception", e)} />
-          ))}
-        </div>
-      ) : (
-        <div className={`calm ${open.length ? "warn" : ""}`}>{open.length
-          ? `${openLabel(state)}.`
-          : "Keine Ausnahmen. Türen und Fenster geschlossen."}</div>
+      {(state.exceptions.length > 0 || open.length > 0) && (<>
+        <h2>{state.exceptions.length ? "Ausnahmen" : "Status"}</h2>
+        {state.exceptions.length ? (
+          <div className="rows exc-scroll">
+            {state.exceptions.map((e) => (
+              <Row key={e.id} icon={excIcon(e)} title={e.title}
+                cls={e.kind === "motion" ? "alert" : e.kind === "contact" ? "warn" : ""}
+                sub={`${e.sub}${e.at ? ` · ${agoLabel(e.at)}` : ""}`}
+                right={<div className="chev">›</div>}
+                onClick={() => go("exception", e)} />
+            ))}
+          </div>
+        ) : (
+          <div className="calm warn">{`${openLabel(state)}.`}</div>
+        )}
+      </>)}
+      {state.waste && (
+        <footer><span>{`${state.waste.label} · ${state.waste.in_days === 1 ? "morgen" : `in ${state.waste.in_days} Tg.`}`}</span><span /></footer>
       )}
-      <footer>
-        <span>{state.weather
-          ? `${fmtTemp(state.weather.temp) || ""} · ${state.weather.condition}`
-          : ""}</span>
-        <span>{state.waste
-          ? `${state.waste.label} · ${state.waste.in_days === 1 ? "morgen" : `in ${state.waste.in_days} Tg.`}`
-          : ""}</span>
-      </footer>
       {toast}
     </>
   );
@@ -595,7 +596,7 @@ function Settings({ state, home, post }) {
           ))}
         </div>
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.0</span></footer>
+      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.1</span></footer>
     </>
   );
 }

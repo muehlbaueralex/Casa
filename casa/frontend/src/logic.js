@@ -87,19 +87,36 @@ export function headline(state) {
     : ["Alles in Ordnung.", "Niemand zu Hause."];
 }
 
+// Subline carries only facts no card/headline already states:
+// alarm and lamp counts live on their action cards, an open
+// contact in headline + Verlassen + status (0.2.1 redundancy cut).
 export function subline(state) {
   const parts = [];
   if (state.mode === "away" && state.mode_since)
     parts.push(`Seit ${timeLabel(state.mode_since)}`);
-  parts.push(`Alarm ${alarmLabel(state.alarm?.state).toLowerCase()}`);
   const temp = fmtTemp(state.temp);
-  if (temp) parts.push(temp);
-  parts.push(state.lights_on > 0
-    ? `${state.lights_on} Lampen an` : "Alle Lampen aus");
-  const open = openLabel(state);
-  if (open) parts.push(open);
+  if (temp) parts.push(`${temp} drinnen`);
+  const weather = weatherLabel(state.weather);
+  if (weather) parts.push(weather);
   return parts.join(" · ");
 }
+
+// HA weather conditions are English enums; the UI is German.
+// Unknown conditions are omitted, never shown raw.
+export const weatherLabel = (weather) => {
+  if (!weather) return "";
+  const cond = {
+    sunny: "Sonnig", "clear-night": "Klar", cloudy: "Bewölkt",
+    partlycloudy: "Leicht bewölkt", rainy: "Regen",
+    pouring: "Starkregen", snowy: "Schnee",
+    "snowy-rainy": "Schneeregen", fog: "Nebel", windy: "Windig",
+    "windy-variant": "Windig", hail: "Hagel",
+    lightning: "Gewitter", "lightning-rainy": "Gewitter mit Regen",
+  }[weather.condition];
+  const temp = fmtTemp(weather.temp);
+  return [temp ? `Draußen ${temp}` : "", cond || ""]
+    .filter(Boolean).join(" · ");
+};
 
 export function checklist(state) {
   const open = (state.contacts || []).filter((c) => c.open);
