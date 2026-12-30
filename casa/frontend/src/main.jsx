@@ -4,7 +4,7 @@ import "./styles.css";
 import { agoLabel, alarmLabel, alarmRejectToast, checklist, contactKind,
          appPanels, exceptionSummary, headline, hintExceptions, lightsAction, MAX_APP_LINKS,
          needsExceptions, livePill, motionLabel, selectedAppLinks,
-         unselectedAppPanels,
+         unselectedAppPanels, updatesCount,
          openContacts, openLabel, wasteSlot,
          navBack, navCurrent, navPush, pollInterval, subline, timeLabel,
          } from "./logic.js";
@@ -30,6 +30,7 @@ const I = {
   music: <><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   minus: <path d="M5 12h14" />,
+  download: <><path d="M12 3v12m0 0 4-4m-4 4-4-4" /><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></>,
   gear: <><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.1.1a2 2 0 0 1-2 .2l-.2-.1a2 2 0 0 0-2.8 1.4l-.1.4a2 2 0 0 0 .7 2.3l.1.1a2 2 0 0 1 .7 1.9v.2a2 2 0 0 1-.7 1.9l-.1.1a2 2 0 0 0-.7 2.3l.1.4a2 2 0 0 0 2.8 1.4l.2-.1a2 2 0 0 1 2 .2l.1.1a2 2 0 0 1 1 1.7V20a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.1-.1a2 2 0 0 1 2-.2l.2.1a2 2 0 0 0 2.8-1.4l.1-.4a2 2 0 0 0-.7-2.3l-.1-.1a2 2 0 0 1-.7-1.9v-.2a2 2 0 0 1 .7-1.9l.1-.1a2 2 0 0 0 .7-2.3l-.1-.4a2 2 0 0 0-2.8-1.4l-.2.1a2 2 0 0 1-2-.2l-.1-.1a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2Z" /><circle cx="12" cy="12" r="3" /></>,
 };
 const Icon = ({ n }) => <svg viewBox="0 0 24 24">{I[n]}</svg>;
@@ -335,22 +336,33 @@ function usePanels(mock) {
   return panels;
 }
 
-function openPanel(link, mock, showToast) {
+function openPath(path, mock, showToast) {
   if (mock) { showToast("Nur in Home Assistant verfügbar"); return; }
   const found = discoverPanels();
-  const exists = appPanels(found?.panels).some((p) => p.path === link.path);
-  if (!found || !exists) { showToast(`${link.title} nicht gefunden`); return; }
+  if (!found) { showToast("Nur in Home Assistant verfügbar"); return; }
   const { win } = found;
   try {
     win.history.pushState({ from: win.location.pathname }, "",
-                          `/${link.path}`);
+                          `/${path}`);
     const event = new win.Event("location-changed",
       { bubbles: true, composed: true });
     event.detail = {};
     win.dispatchEvent(event);
   } catch {
-    win.location.assign(`/${link.path}`);
+    win.location.assign(`/${path}`);
   }
+}
+
+function openPanel(link, mock, showToast) {
+  if (!mock) {
+    const found = discoverPanels();
+    const exists = appPanels(found?.panels)
+      .some((p) => p.path === link.path);
+    if (found && !exists) {
+      showToast(`${link.title} nicht gefunden`); return;
+    }
+  }
+  openPath(link.path, mock, showToast);
 }
 
 function Overview({ state, go, act, toast, showToast }) {
@@ -390,6 +402,13 @@ function Overview({ state, go, act, toast, showToast }) {
     <>
       <header><div className="name">Casa</div>
         <div className="head-actions">
+          {updatesCount(state) > 0 && (
+            <button className="gear upd"
+              onClick={() => openPath("config/updates", state.mock, showToast)}
+              aria-label={`${updatesCount(state)} Updates verfügbar`}>
+              <Icon n="download" />
+              <span className="upd-badge">{updatesCount(state)}</span></button>
+          )}
           {state.cameras.length > 0 && (
             <button className="gear" onClick={() => go("cameras")}
               aria-label={`Kameras, ${state.cameras.length} Kameras`}>
@@ -408,7 +427,6 @@ function Overview({ state, go, act, toast, showToast }) {
           </button>
         )}
       </div>
-      <h2>Aktionen</h2>
       <div className="actions">
         {actions.map(([icon, title, sub, cls, onClick]) => (
           <button key={title} className={`action ${cls}`} onClick={onClick}>
@@ -418,20 +436,28 @@ function Overview({ state, go, act, toast, showToast }) {
         ))}
       </div>
       {(() => {
+        // Fit A (0.2.6): no captions on Home, exception/hint and
+        // waste share one grouped list, app links are pills below.
         const summary = exceptionSummary(state);
-        if (!summary && !open.length) return null;
+        const waste = wasteSlot(state);
+        if (!summary && !open.length && !waste) return null;
         const worst = summary?.worst;
         const title = worst ? worst.title : openLabel(state);
         const sub = summary
           ? `${summary.severity === "needs" ? "Braucht dich" : "Hinweis"}${summary.count > 1 ? ` · ${summary.count} Einträge` : ""}${worst.at ? ` · ${agoLabel(worst.at)}` : ""}`
           : "Bitte schließen";
         return (<>
-          <h2>{summary?.severity === "needs" || open.length ? "Ausnahmen" : "Hinweise"}</h2>
-          <div className="rows">
-            <Row icon={worst ? excIcon(worst) : "door"} title={title} sub={sub}
-              cls={summary?.severity === "needs" || open.length ? "warn" : ""}
-              right={<div className="chev">›</div>}
-              onClick={() => summary ? (summary.count>1 ? setSheet(true) : go(worst.camera_id?"camera":"exception", worst.camera_id?{entity_id:worst.camera_id,name:worst.title}:worst)) : go("leave")} />
+          <div className="rows info-group">
+            {(summary || open.length > 0) && (
+              <Row icon={worst ? excIcon(worst) : "door"} title={title} sub={sub}
+                cls={summary?.severity === "needs" || open.length ? "warn" : ""}
+                right={<div className="chev">›</div>}
+                onClick={() => summary ? (summary.count>1 ? setSheet(true) : go(worst.camera_id?"camera":"exception", worst.camera_id?{entity_id:worst.camera_id,name:worst.title}:worst)) : go("leave")} />
+            )}
+            {waste && (
+              <Row icon="bin" title={waste.title} sub={waste.sub}
+                cls={waste.urgent ? "warn" : ""} />
+            )}
           </div>
           {sheet && summary && (
             <div className="sheet-backdrop" onClick={() => setSheet(false)}>
@@ -458,23 +484,15 @@ function Overview({ state, go, act, toast, showToast }) {
           )}
         </>);
       })()}
-      {(() => {
-        const waste = wasteSlot(state);
-        return waste && (
-          <div className="rows waste-slot">
-            <Row icon="bin" title={waste.title} sub={waste.sub}
-              cls={waste.urgent ? "warn" : ""} />
-          </div>
-        );
-      })()}
       {appLinks.length > 0 && (
-        <nav className="more-links" aria-label="Mehr steuern">
-          <div className="more-cap">Mehr steuern</div>
+        <nav className={`more-links${appLinks.length === 1 ? " single" : ""}`}
+          aria-label="Mehr steuern">
           {appLinks.map((link) => (
             <button key={link.path} className="more-row"
               onClick={() => openPanel(link, state.mock, showToast)}>
               <span className="ic"><Icon n={link.icon} /></span>
-              <b>{link.title}</b><span className="more-sub">{link.sub}</span>
+              <span><b>{link.title}</b>
+                <span className="more-sub">{link.sub}</span></span>
               <span className="chev">›</span>
             </button>
           ))}
@@ -783,7 +801,7 @@ function Settings({ state, home, post }) {
           </div>
         )}
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.5</span></footer>
+      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.6</span></footer>
     </>
   );
 }

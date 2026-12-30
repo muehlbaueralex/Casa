@@ -206,3 +206,16 @@ def test_app_links_generic_max_and_editable():
         {"path": "b2_heat", "title": "b2_heat", "sub": ""},
     ]
     assert clean_app_links(None) == []
+
+
+def test_updates_count_from_template_and_derive():
+    assert "states.update" in main.TEMPLATE
+    assert "selectattr('state', 'eq', 'on')" in main.TEMPLATE
+    raw = main._mock_raw()
+    raw["updates"] = 3
+    assert main.derive(raw)["updates"] == 3
+    raw["updates"] = 0
+    assert main.derive(raw)["updates"] == 0
+    msg = {"event": {"event_type": "state_changed",
+                     "data": {"entity_id": "update.core"}}}
+    assert main.ws_event_relevant(msg) is True

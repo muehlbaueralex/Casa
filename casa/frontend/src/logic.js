@@ -241,3 +241,9 @@ export function selectedAppLinks(panels, selected = []) {
     }];
   });
 }
+
+// HA updates: update.* entities in state "on" (current or skipped
+// is "off"). The header icon exists only when count > 0 and links
+// to HA's own updates page; Casa shows, HA installs.
+export const updatesCount = (state) =>
+  Math.max(0, Math.trunc(state?.updates) || 0);

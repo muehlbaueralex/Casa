@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.6
+
+- Home Fit A at the real 402x722 iframe size: no captions
+  (AKTIONEN / HINWEISE / MEHR STEUERN), horizontal action
+  cards (icon left, text right), exception/hint and waste in
+  one grouped list, app links as two pills side by side.
+  The tightest state (hint + waste + two app links) fits
+  without scrolling and with whitespace to spare; the
+  headline stays large.
+- HA updates in the header: a download icon with an orange
+  count badge appears only when update.* entities report an
+  available update (state "on"; current/skipped stay hidden)
+  and opens Home Assistant's own updates page. Casa shows,
+  HA installs — no own update screen.
+
 ## 0.2.5
 
 - Fix app-links test import so CI pytest passes.

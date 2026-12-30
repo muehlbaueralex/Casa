@@ -51,7 +51,10 @@ mode across alarm, lights and heating.
   Pills/toggles/buttons-pill fully round, icon buttons 36×36
   glass circles. No emojis; inline SVG line icons.
 - Header: top spacing 12 px, row 36 px, title 20 px/650.
-  Overview: app name left, camera icon + settings gear right —
+  Overview: app name left, updates icon (only when HA update.*
+  entities report an available update, orange count badge,
+  tap opens HA's own /config/updates — Casa shows, HA
+  installs, 0.2.6) + camera icon + settings gear right —
   cameras are always reachable in every mode, not only via the
   away action card (0.2.1; a status row variant was mocked and
   rejected as too heavy). No cameras discovered, no icon. Detail screens:
@@ -74,14 +77,18 @@ mode across alarm, lights and heating.
   actions sit directly under the pills at the top — whitespace
   below them is intentional, cards are never bottom-aligned
   (variant A, chosen 2026-12-30).
-- Actions: 2×2 grid, min-height 104 px, icon circle, label
-  17 px/650, sub 13 px. Primary = white card; active = green
-  tint. Context-aware: the primary action is the next sensible
-  step (Verlassen at home, Ankommen away, Aufstehen at night).
+- Actions: 2×2 grid, horizontal cards (icon circle left, text
+  right), min-height 84 px, label 17 px/650, sub 13 px
+  (Fit A, 0.2.6). No captions on Home (AKTIONEN / HINWEISE /
+  MEHR STEUERN removed — grouping carries the structure).
+  Primary = white card; active = green tint. Context-aware:
+  the primary action is the next sensible step (Verlassen at
+  home, Ankommen away, Aufstehen at night).
 - Rows: grouped card, 15 px, icon circle, title + sub, state or
   chevron right. Warn = orange tint, alert = red, ok = green.
-- Footer rows "Mehr steuern" (0.2.4, variant C): a generic
-  app-link slot at the bottom of Home in every mode — deep
+- Footer app-link pills (0.2.4 slot, pills since Fit A 0.2.6):
+  a generic app-link slot at the bottom of Home in every mode,
+  two pills side by side (one link = one full-width pill) — deep
   control stays in other apps, Casa only links there. Nothing
   app-specific is hardcoded. Settings (last section) is an
   iOS-style list: one toggle row, off means that row only; on
@@ -96,12 +103,13 @@ mode across alarm, lights and heating.
   Navigation is pushState + `location-changed` on the main
   window, the frontend's own mechanism, without extra
   Supervisor permissions. Selected app gone = no row.
-- Waste slot: Papier/waste has its own compact row directly
-  under the exceptions (under the actions when there are none)
-  — a household appointment, never an exception hint and never
-  a tiny footer footnote. "Abholung heute/morgen/in X Tagen",
-  orange icon when due today or tomorrow. The app links stay
-  the footer below it.
+- Waste slot: Papier/waste is a row in the same grouped list
+  as the exception/hint summary (Fit A 0.2.6; alone under the
+  actions when there is no exception) — a household
+  appointment, never an exception hint and never a tiny
+  footer footnote. "Abholung heute/morgen/in X Tagen",
+  orange icon when due today or tomorrow. The app-link pills
+  stay the footer below it.
 - Footer: the app links; weather moved into
   the meta line on top (0.2.1 variant A). Weather is German;
   HA's English condition enums never reach the UI, unknown
@@ -109,10 +117,25 @@ mode across alarm, lights and heating.
   status line (0.2.1) — the status section exists only for
   exceptions (or an open contact below the exception
   threshold); when all is calm the headline already said so.
-- **No scrolling** on overview/detail at 390×844; whitespace is
-  intentional — nothing to do means nothing to show. Weather
-  lives in the meta line, waste in its own slot, app links in
-  the footer.
+- **No scrolling** on overview/detail at the real iframe size
+  **402×722** (device 402×874 pt minus 118 pt status bar +
+  HA header above and 34 pt home-indicator safe area below;
+  measured pixel-exact from a device screenshot 2026-12-30,
+  iframe y 118–840 pt, HA paints the bottom strip). The
+  bottom safe area is already reserved by HA outside the
+  iframe: Casa's own bottom padding lives inside the 722 px,
+  no `env(safe-area-inset-bottom)` on top. Mocks are
+  rendered at 402×722, never at full phone size — a 390×844
+  mock has 122 px of height Casa never gets and approved a
+  footer that clipped on device. The tightest Home state
+  (updates badge + hint + waste + two app links) fits at
+  402×722 since Fit A (0.2.6, chosen 2026-12-30): captions
+  removed, horizontal action cards, hint+waste grouped,
+  app links as pills — the headline stays 34 px and
+  whitespace remains before the pills. Shrinking everything
+  uniformly was mocked and rejected as cramped. Whitespace is intentional — nothing to do means
+  nothing to show. Weather lives in the meta line, waste in its
+  own slot, app links in the footer.
 - German UI, no i18n. Numbers German format (22,0°).
 
 ## Semantics
@@ -205,5 +228,8 @@ placeholder until they fade in (0.1.2).
   (only dashboards can); a fullscreen dashboard wrapper or a
   custom panel would be needed — undecided, not faked.
 
+- 0.2.6: Home Fit A at real 402×722 (no captions, horizontal
+  cards, grouped hint+waste, app-link pills) + HA updates
+  header icon with count badge only when updates exist.
 - 0.2.4: generic "Mehr steuern" app-link slot, max 2 existing HA apps, iOS-style settings list (toggle, plus picker, minus delete, fixed app name, editable description); Papier/waste own slot under exceptions, links footer.
 - 0.2.3: Ankommen one tap, exception direct detail/camera, Aufstehen primary at night, cameras header only, settings without persons, alarm mode Home only, camera labels without Live-Ansicht, Live erneut only on failure.

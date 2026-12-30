@@ -187,6 +187,8 @@ def _mock_raw() -> dict:
         "siren": {"entity_id": "switch.siren", "on": False},
         "chirps": {"entity_id": "switch.chirps", "on": True},
         "mode_helper": None,
+        # HA update.* entities in state "on" (skipped/current = off).
+        "updates": int(os.getenv("MOCK_UPDATES", "3")),
     }
 
 
@@ -277,6 +279,8 @@ TEMPLATE = """
     'light_ids': ns.lights, 'climate_ids': ns.climates,
     'temp': (ns.temps | sum / ns.temps | count) if ns.temps else none,
     'weather': ns.weather, 'waste': ns.waste, 'siren': ns.siren,
+    'updates': states.update | selectattr('state', 'eq', 'on')
+      | list | count,
     'chirps': ns.chirps, 'mode_helper': ns.helper} | tojson }}
 """.strip()
 
@@ -558,6 +562,7 @@ def derive(raw: dict) -> dict:
         "waste": waste, "siren": raw.get("siren"),
         "chirps": raw.get("chirps"), "settings": settings,
         "exceptions": exceptions, "suggestion": suggestion,
+        "updates": max(0, int(raw.get("updates") or 0)),
         "app_links": app_state["app_links"],
         "mock": MOCK,
     }
@@ -647,7 +652,7 @@ def backoff_delay(attempt: int, rand: float) -> float:
 
 RELEVANT_DOMAINS = {"person", "alarm_control_panel", "binary_sensor",
                     "camera", "light", "climate", "weather",
-                    "input_select", "switch", "event"}
+                    "input_select", "switch", "event", "update"}
 
 
 def ws_event_relevant(message: dict) -> bool:

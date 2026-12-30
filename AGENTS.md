@@ -29,6 +29,22 @@ Everything below was measured or decided in Climara/Huely
   and screenshot(s) are shown and approved before pushing. The
   user never QAs layout glitches. (Climara needed several
   screenshot-correction rounds before this rule existed.)
+- **Mocks use the real iframe size, never the phone size.**
+  Casa runs inside Home Assistant (status bar + HA header above,
+  home-indicator area below), so the app viewport is far shorter
+  than the device screen. Measured from a device screenshot
+  (2026-12-30): device 402×874 pt, Casa iframe y 118–840 pt,
+  i.e. **402×722 CSS px** (874 − 118 top − 34 bottom; the
+  bottom 34 pt is the iOS home-indicator safe area, painted
+  by HA below the iframe — Casa ends at y=840 pt and cannot
+  reclaim it, and must not add `env(safe-area-inset-bottom)`
+  padding on top, that would double-count it). Every
+  mock/screenshot is rendered at
+  402×722 (tightest state included: hint + waste slot + two app
+  links). A 390×844 mock overstates the height by 122 px and
+  approves layouts that clip on device — that already happened.
+  If the wrapper/header changes, re-measure from a screenshot
+  and update this number and DESIGN.md together.
 - **Groom UX fixes individually** before implementing them — one
   decision at a time, no feature sprawl, no bundled redesigns.
 - **Self-test before presenting:** mock-mode walkthrough of every

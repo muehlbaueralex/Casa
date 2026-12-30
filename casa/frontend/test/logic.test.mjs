@@ -196,3 +196,12 @@ test("waste has own slot under exceptions, links stay footer", () => {
     waste: { label: "Papier", in_days: 1 } }), null);
   assert.equal(wasteSlot({ ...base, waste: null }), null);
 });
+
+import { updatesCount } from "../src/logic.js";
+
+test("updates icon count only when updates exist", () => {
+  assert.equal(updatesCount({ updates: 3 }), 3);
+  assert.equal(updatesCount({ updates: 0 }), 0);
+  assert.equal(updatesCount({}), 0);
+  assert.equal(updatesCount({ updates: -2 }), 0);
+});
