@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2
+
+- Exceptions have severity: "Braucht dich" (open contact over
+  threshold, alarm triggered/unavailable, motion while away or
+  at night) vs "Hinweis" (motion at home — someone walked past —
+  and waste tomorrow). A hint no longer changes the headline;
+  "Alles in Ordnung" stays.
+- Overview shows one compact summary row (worst item + count),
+  never a clipped list; tapping opens a sheet with the full
+  list grouped Braucht dich / Hinweise.
+
 ## 0.2.1
 
 - Overview variant A: two-line headline, weather and indoor

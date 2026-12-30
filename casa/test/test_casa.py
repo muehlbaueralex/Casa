@@ -163,3 +163,30 @@ def test_webrtc_signaling_translation():
         {"configuration": {"iceServers": []}, "dataChannel": "x"})
     assert payload["configuration"] == {"iceServers": []}
     assert payload["dataChannel"] == "x"
+
+
+def test_exception_severity_motion_home_hint_away_needs():
+    raw = main._mock_raw()
+    raw["motion_events"][0]["at"] = main._iso(2)
+    main.app_state["mode"] = "home"
+    exc = [e for e in main.derive(raw)["exceptions"] if e["kind"] == "motion"]
+    assert exc[0]["severity"] == "hint"
+    main.app_state["mode"] = "away"
+    try:
+        exc = [e for e in main.derive(raw)["exceptions"]
+               if e["kind"] == "motion"]
+        assert exc[0]["severity"] == "needs"
+    finally:
+        main.app_state["mode"] = "home"
+
+
+def test_exception_severity_contact_needs_waste_hint_alarm_needs():
+    raw = main._mock_raw()
+    raw["contacts"][1].update(open=True, since=main._iso(25))
+    raw["waste"] = {"label": "Papier", "in_days": 1}
+    raw["alarm"]["state"] = "unavailable"
+    by_kind = {e["kind"]: e["severity"]
+               for e in main.derive(raw)["exceptions"]}
+    assert by_kind["contact"] == "needs"
+    assert by_kind["waste"] == "hint"
+    assert by_kind["alarm"] == "needs"

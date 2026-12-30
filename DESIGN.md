@@ -136,11 +136,17 @@ mode across alarm, lights and heating.
 - **Motion** uses Ring motion *events* (binary sensors can be
   unavailable); classification (person/vehicle) does not reach
   HA, so badges say BEWEGUNG, never PERSON.
-- **Exceptions** derive from state: recent motion (not snoozed/
-  dismissed), open contacts, waste tomorrow, unavailable alarm.
-  Dismiss/snooze is app state; nothing is invented — unknown
-  stays "Status unbekannt", unavailable is dimmed and disabled
-  with an honest hint (Huely rule).
+- **Exceptions** derive from state with severity (0.2.2):
+  "Braucht dich" = open contact over threshold, alarm triggered/
+  unavailable, motion while away or at night. "Hinweis" = motion
+  at home (someone walked past the house — information, not a
+  task) and waste tomorrow. Only Braucht dich changes the
+  headline. The overview never shows the list itself (it clipped
+  on the non-scrolling home screen): one compact summary row —
+  worst item plus count — opens a sheet with the full list
+  grouped Braucht dich / Hinweise; rows there open the detail
+  with camera/erledigt/stumm. Dismiss/snooze is app state;
+  nothing is invented — unknown stays "Status unbekannt".
 - **Settings** toggles persist in `/data/casa-state.json`:
   mode behaviour (Verlassen/Nacht/Ankommen steps) and which
   exception kinds show. Tracker assignment stays HA UI.

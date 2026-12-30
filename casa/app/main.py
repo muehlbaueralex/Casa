@@ -145,7 +145,7 @@ def _mock_raw() -> dict:
             {"entity_id": f"event.{slug}_bewegung", "name": f"{name} Bewegung",
              "at": _iso(mins)}
             for slug, name, mins in [
-                ("front_door", "Haustür", 2 if exc else 95),
+                ("front_door", "Haustür", 2 if exc or scenario in ("hint", "away") else 95),
                 ("front", "Vorderseite", 5 if exc else 38),
                 ("entry", "Eingang", 370)]],
         "lights_on": 0 if (away or night) else 3,
@@ -480,7 +480,8 @@ def derive(raw: dict) -> dict:
                         "id": exc_id, "kind": "motion",
                         "title": f"Bewegung · {cam['name']}",
                         "sub": "Ring", "at": cam["last_motion"],
-                        "camera_id": cam["entity_id"]})
+                        "camera_id": cam["entity_id"],
+                        "severity": "needs" if mode in ("away", "night") else "hint"})
                 break
     if settings["exc_contacts"]:
         for contact in raw.get("contacts", []):
@@ -494,12 +495,20 @@ def derive(raw: dict) -> dict:
                     "title": f"{contact['name']} offen",
                     "sub": "Türkontakt" if contact.get("kind") == "door"
                            else "Fensterkontakt",
-                    "at": contact["since"]})
+                    "at": contact["since"], "severity": "needs"})
+    alarm = raw.get("alarm")
+    if alarm and alarm.get("state") in ("triggered", "unavailable", "unknown"):
+        exceptions.append({
+            "id": "alarm", "kind": "alarm",
+            "title": "Alarm ausgelöst" if alarm["state"] == "triggered"
+                     else "Alarm nicht verfügbar",
+            "sub": alarm.get("name", "Alarm"), "at": alarm.get("since"),
+            "severity": "needs"})
     waste = raw.get("waste")
     if settings["exc_waste"] and waste and waste.get("in_days") == 1:
         exceptions.append({"id": "waste", "kind": "waste",
                            "title": f"{waste['label']} morgen",
-                           "sub": "Abholung", "at": None})
+                           "sub": "Abholung", "at": None, "severity": "hint"})
     suggestion = None
     if mode == "away" and any(p["home"] for p in persons):
         suggestion = "arrive"

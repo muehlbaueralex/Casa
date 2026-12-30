@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { agoLabel, alarmLabel, alarmRejectToast, checklist, contactKind,
-         headline, lightsAction, livePill, motionLabel,
+         exceptionSummary, headline, hintExceptions, lightsAction, needsExceptions, livePill, motionLabel,
          openContacts, openLabel,
          navBack, navCurrent, navPush, pollInterval, subline, timeLabel,
          } from "./logic.js";
@@ -287,6 +287,7 @@ function LiveView({ cam, mock, attempt }) {
 }
 
 function Overview({ state, go, act, toast }) {
+  const [sheet, setSheet] = useState(false);
   useSnapshotPreload(state.cameras);
   const [h1, h2] = headline(state);
   const open = openContacts(state);
@@ -346,22 +347,47 @@ function Overview({ state, go, act, toast }) {
           </button>
         ))}
       </div>
-      {(state.exceptions.length > 0 || open.length > 0) && (<>
-        <h2>{state.exceptions.length ? "Ausnahmen" : "Status"}</h2>
-        {state.exceptions.length ? (
-          <div className="rows exc-scroll">
-            {state.exceptions.map((e) => (
-              <Row key={e.id} icon={excIcon(e)} title={e.title}
-                cls={e.kind === "motion" ? "alert" : e.kind === "contact" ? "warn" : ""}
-                sub={`${e.sub}${e.at ? ` · ${agoLabel(e.at)}` : ""}`}
-                right={<div className="chev">›</div>}
-                onClick={() => go("exception", e)} />
-            ))}
+      {(() => {
+        const summary = exceptionSummary(state);
+        if (!summary && !open.length) return null;
+        const worst = summary?.worst;
+        const title = worst ? worst.title : openLabel(state);
+        const sub = summary
+          ? `${summary.severity === "needs" ? "Braucht dich" : "Hinweis"}${summary.count > 1 ? ` · ${summary.count} Einträge` : ""}${worst.at ? ` · ${agoLabel(worst.at)}` : ""}`
+          : "Bitte schließen";
+        return (<>
+          <h2>{summary?.severity === "needs" || open.length ? "Ausnahmen" : "Hinweise"}</h2>
+          <div className="rows">
+            <Row icon={worst ? excIcon(worst) : "door"} title={title} sub={sub}
+              cls={summary?.severity === "needs" || open.length ? "warn" : ""}
+              right={<div className="chev">›</div>}
+              onClick={() => summary ? setSheet(true) : go("leave")} />
           </div>
-        ) : (
-          <div className="calm warn">{`${openLabel(state)}.`}</div>
-        )}
-      </>)}
+          {sheet && summary && (
+            <div className="sheet-backdrop" onClick={() => setSheet(false)}>
+              <div className="sheet" onClick={(e) => e.stopPropagation()}>
+                <div className="sheet-head"><b>Ausnahmen</b>
+                  <button className="circle" aria-label="Schließen"
+                    onClick={() => setSheet(false)}><Icon n="x" /></button></div>
+                {[["Braucht dich", needsExceptions(state)],
+                  ["Hinweise", hintExceptions(state)]].map(([label, items]) =>
+                  items.length > 0 && (<div key={label}>
+                    <h2>{label}</h2>
+                    <div className="rows">
+                      {items.map((e) => (
+                        <Row key={e.id} icon={excIcon(e)} title={e.title}
+                          cls={e.severity === "needs" ? "warn" : ""}
+                          sub={`${e.sub}${e.at ? ` · ${agoLabel(e.at)}` : ""}`}
+                          right={<div className="chev">›</div>}
+                          onClick={() => { setSheet(false); go("exception", e); }} />
+                      ))}
+                    </div>
+                  </div>))}
+              </div>
+            </div>
+          )}
+        </>);
+      })()}
       {state.waste && (
         <footer><span>{`${state.waste.label} · ${state.waste.in_days === 1 ? "morgen" : `in ${state.waste.in_days} Tg.`}`}</span><span /></footer>
       )}
@@ -596,7 +622,7 @@ function Settings({ state, home, post }) {
           ))}
         </div>
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.1</span></footer>
+      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.2</span></footer>
     </>
   );
 }

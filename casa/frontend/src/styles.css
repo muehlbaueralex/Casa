@@ -87,3 +87,8 @@ footer{margin-top:auto;padding-top:14px;display:flex;justify-content:space-betwe
 .live-sim{position:absolute;inset:0;background:linear-gradient(160deg,#2e4a3a,#16241c 55%,#0d1511);animation:livepan 6s ease-in-out infinite alternate}
 @keyframes livepan{from{transform:scale(1)}to{transform:scale(1.08)}}
 .head-actions{display:flex;gap:8px}
+
+.sheet-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.55);z-index:6;display:flex;align-items:flex-end}
+.sheet{background:#141416;border-radius:24px 24px 0 0;padding:18px 16px 28px;width:100%;max-height:78dvh;overflow-y:auto}
+.sheet-head{display:flex;justify-content:space-between;align-items:center;font-size:20px}
+.sheet h2{margin:22px 0 10px}

@@ -121,3 +121,18 @@ test("weather label is German, unknown condition omitted", () => {
     "Draußen 7,7°");
   assert.equal(weatherLabel(null), "");
 });
+
+import { exceptionSummary } from "../src/logic.js";
+
+test("hint motion does not change headline, summary picks worst", () => {
+  const hint = { kind: "motion", severity: "hint", title: "Bewegung" };
+  const needs = { kind: "contact", severity: "needs", title: "Tür offen" };
+  const base = { mode: "home", persons: [{ home: true }], contacts: [] };
+  assert.deepEqual(headline({ ...base, exceptions: [hint] }),
+    ["Alles in Ordnung.", "Du bist zu Hause."]);
+  assert.equal(exceptionSummary({ exceptions: [hint] }).severity, "hint");
+  const sum = exceptionSummary({ exceptions: [hint, needs] });
+  assert.equal(sum.worst, needs);
+  assert.equal(sum.count, 2);
+  assert.equal(exceptionSummary({ exceptions: [] }), null);
+});

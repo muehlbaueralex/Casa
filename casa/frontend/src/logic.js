@@ -67,8 +67,21 @@ export function alarmRejectToast(state, requested, failures = []) {
   return `Alarm bleibt ${alarmLabel(current).split(" · ")[0]}: ${reason}`;
 }
 
+export const needsExceptions = (state) =>
+  (state.exceptions || []).filter((e) => e.severity !== "hint");
+export const hintExceptions = (state) =>
+  (state.exceptions || []).filter((e) => e.severity === "hint");
+export function exceptionSummary(state) {
+  const all = state.exceptions || [];
+  if (!all.length) return null;
+  const needs = needsExceptions(state);
+  const worst = needs[0] || all[0];
+  return { worst, count: all.length, needs: needs.length,
+           severity: needs.length ? "needs" : "hint" };
+}
+
 export function headline(state) {
-  const exc = state.exceptions?.length || 0;
+  const exc = needsExceptions(state).length;
   const open = openContacts(state);
   if (open.length && state.mode === "home" && !exc)
     return open.length === 1
