@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
-import { agoLabel, alarmLabel, alarmRejectToast, checklist, contactKind,
-         appPanels, exceptionSummary, headline, hintExceptions, lightsAction, MAX_APP_LINKS,
-         needsExceptions, livePill, motionLabel, selectedAppLinks,
-         unselectedAppPanels, updatesCount,
-         openContacts, openLabel, wasteSlot,
+import { actionSub, agoLabel, alarmLabel, alarmRejectToast, checklist,
+         contactKind, appPanels, exceptionSummary, headline, hintExceptions,
+         isStale, lightsAction, MAX_APP_LINKS, needsExceptions, livePill,
+         motionLabel, personsHome, selectedAppLinks, unselectedAppPanels,
+         updatesCount, openContacts, openLabel, wasteSlot,
          navBack, navCurrent, navPush, pollInterval, subline, timeLabel,
          } from "./logic.js";
 
@@ -48,6 +48,13 @@ function useCasaState() {
     return null;
   });
   const [live, setLive] = useState(false);
+  const [lastSeen, setLastSeen] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem("casa-state");
+      if (raw) return JSON.parse(raw).at || null;
+    } catch { /* ignore */ }
+    return null;
+  });
   const lastAction = useRef(0);
   const pending = useRef(null);
 
@@ -61,6 +68,7 @@ function useCasaState() {
       return;
     }
     setState(next);
+    setLastSeen(Date.now());
     try {
       sessionStorage.setItem("casa-state",
         JSON.stringify({ at: Date.now(), state: next }));
@@ -126,7 +134,13 @@ function useCasaState() {
     }
   }, [apply, refresh]);
 
-  return { state, live, post };
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 15000);
+    return () => clearInterval(id);
+  }, []);
+  return { state, live, lastSeen, stale: isStale(live, lastSeen),
+           refresh, post };
 }
 
 const Row = ({ icon, title, sub, right, cls = "", onClick }) => {
@@ -365,7 +379,8 @@ function openPanel(link, mock, showToast) {
   openPath(link.path, mock, showToast);
 }
 
-function Overview({ state, go, act, toast, showToast }) {
+function Overview({ state, go, act, toast, showToast, stale, lastSeen,
+                    refresh, post }) {
   const panels = usePanels(state.mock);
   const appLinks = state.settings.app_links
     ? selectedAppLinks(panels, state.app_links) : [];
@@ -377,23 +392,25 @@ function Overview({ state, go, act, toast, showToast }) {
   const lightsBtn = ["bulb", lights.title, lights.sub, "",
     () => act(lights.action)];
   const actions = state.mode === "away" ? [
-    ["home", "Ankommen", "Alarm aus, Licht an", "primary", () => act("arrive")],
-    ["shield", "Alarm", alarmLabel(state.alarm?.state), "active", () => go("alarm")],
-    ["moon", "Nacht", "Alarm Zuhause", "", () => act("night")],
+    ["home", "Ankommen", actionSub(state, "arrive"), "primary", () => act("arrive")],
+    ["shield", "Alarm", alarmLabel(state.alarm?.state),
+      state.alarm?.state?.startsWith("armed") ? "active" : "", () => go("alarm")],
+    ["moon", "Nacht", actionSub(state, "night"), "", () => act("night")],
     lightsBtn,
   ] : state.mode === "night" ? [
-    ["home", "Aufstehen", "Alarm aus, Heizung an", "primary", () => act("wake")],
-    ["shield", "Alarm", alarmLabel(state.alarm?.state), "active", () => go("alarm")],
+    ["home", "Aufstehen", actionSub(state, "wake"), "primary", () => act("wake")],
+    ["shield", "Alarm", alarmLabel(state.alarm?.state),
+      state.alarm?.state?.startsWith("armed") ? "active" : "", () => go("alarm")],
     lightsBtn,
     ["leave", "Verlassen", "Alarm scharf, alles aus", "", () => go("leave")],
   ] : [
     ["leave", "Verlassen", open.length
         ? `Erst ${open.map((c) => c.name).join(", ")} schließen`
-        : "Alarm scharf, alles aus",
+        : actionSub(state, "leave"),
       "primary", () => go("leave")],
     ["shield", "Alarm", alarmLabel(state.alarm?.state), "", () => go("alarm")],
     lightsBtn,
-    ["moon", "Nacht", "Alarm Zuhause", "", () => act("night")],
+    ["moon", "Nacht", actionSub(state, "night"), "", () => act("night")],
   ];
   const excIcon = (e) => e.kind === "contact"
     ? (e.contact_kind === "door" ? "door" : "win")
@@ -419,7 +436,12 @@ function Overview({ state, go, act, toast, showToast }) {
         </div></header>
       <div className="status">
         <h1>{h1}<br /><span className="dim">{h2}</span></h1>
-        {subline(state) && <div className="sub">{subline(state)}</div>}
+        {stale
+          ? <button className="stale-line" onClick={refresh}>
+              Stand unbekannt{lastSeen
+                ? ` · zuletzt ${timeLabel(new Date(lastSeen).toISOString())}`
+                : ""} · Erneut verbinden</button>
+          : subline(state) && <div className="sub">{subline(state)}</div>}
         <Persons persons={state.persons} />
         {state.suggestion === "arrive" && (
           <button className="suggest" onClick={() => act("arrive")}>
@@ -429,7 +451,8 @@ function Overview({ state, go, act, toast, showToast }) {
       </div>
       <div className="actions">
         {actions.map(([icon, title, sub, cls, onClick]) => (
-          <button key={title} className={`action ${cls}`} onClick={onClick}>
+          <button key={title} className={`action ${cls}`} onClick={onClick}
+            disabled={stale && title !== "Alarm"}>
             <div className="ic"><Icon n={icon} /></div>
             <div><b>{title}</b><span>{sub}</span></div>
           </button>
@@ -451,8 +474,19 @@ function Overview({ state, go, act, toast, showToast }) {
             {(summary || open.length > 0) && (
               <Row icon={worst ? excIcon(worst) : "door"} title={title} sub={sub}
                 cls={summary?.severity === "needs" || open.length ? "warn" : ""}
-                right={<div className="chev">›</div>}
-                onClick={() => summary ? (summary.count>1 ? setSheet(true) : go(worst.camera_id?"camera":"exception", worst.camera_id?{entity_id:worst.camera_id,name:worst.title}:worst)) : go("leave")} />
+                right={worst?.kind === "motion" && summary.count === 1
+                  ? <span className="done-btn" role="button" tabIndex={0}
+                      aria-label="Erledigt"
+                      onClick={(e) => { e.stopPropagation();
+                        post("api/exception", { id: worst.id, snooze: false },
+                          (st) => ({ ...st, exceptions: st.exceptions
+                            .filter((x) => x.id !== worst.id) })); }}>
+                      <Icon n="check" /></span>
+                  : <div className="chev">›</div>}
+                onClick={() => summary
+                  ? (summary.count > 1 ? setSheet(true)
+                     : go("exception", worst))
+                  : go("leave")} />
             )}
             {waste && (
               <Row icon="bin" title={waste.title} sub={waste.sub}
@@ -475,7 +509,8 @@ function Overview({ state, go, act, toast, showToast }) {
                           cls={e.severity === "needs" ? "warn" : ""}
                           sub={`${e.sub}${e.at ? ` · ${agoLabel(e.at)}` : ""}`}
                           right={<div className="chev">›</div>}
-                          onClick={() => { setSheet(false); go(e.camera_id?"camera":"exception", e.camera_id?{entity_id:e.camera_id,name:e.title}:e); }} />
+                          onClick={() => { setSheet(false);
+                            go("exception", e); }} />
                       ))}
                     </div>
                   </div>))}
@@ -505,11 +540,12 @@ function Overview({ state, go, act, toast, showToast }) {
 
 function Alarm({ state, back, post, toast, showToast }) {
   const alarm = state.alarm;
-  const setMode = async (mode) => {
-    const data = await post("api/alarm", { mode }, (s) => ({
-      ...s, alarm: { ...s.alarm, state: mode },
+  const armed = alarm && alarm.state !== "disarmed";
+  const disarm = async () => {
+    const data = await post("api/alarm", { mode: "disarmed" }, (s) => ({
+      ...s, alarm: { ...s.alarm, state: "disarmed" },
     }));
-    const msg = alarmRejectToast(data.state || state, mode,
+    const msg = alarmRejectToast(data.state || state, "disarmed",
                                  data.failures || []);
     if (msg) showToast(msg);
   };
@@ -517,12 +553,20 @@ function Alarm({ state, back, post, toast, showToast }) {
     <>
       <NavBack title="Alarm" back={back} />
       <div className="big">{alarmLabel(alarm?.state).split(" · ")[0]}
-        <span className="dim"> · {
-          { home: "Zuhause", away: "Abwesend", night: "Nacht" }[state.mode]}</span></div>
-      <div className="sub">{alarm ? `${alarm.name} · Verbunden` : "Kein Alarm gefunden"}</div>
-      <div className="note">Alarm-Modus wird auf Home über Verlassen, Nacht und Ankommen gesetzt.</div>
+        {alarm?.state?.startsWith("armed") && (
+          <span className="dim"> · {
+            alarm.state === "armed_home" ? "Zuhause" : "Abwesend"}</span>)}
+      </div>
+      <div className="sub">{alarm
+        ? `${alarm.name}${alarm.since
+            ? ` · seit ${timeLabel(alarm.since)}` : ""}`
+        : "Kein Alarm gefunden"}</div>
+      {armed && (
+        <button className={`btn ${alarm.state === "triggered" ? "danger" : ""}`}
+          onClick={disarm}>Alarm aus</button>
+      )}
       <h2>Sensoren</h2>
-      <div className="rows">
+      <div className="rows compact">
         {state.contacts.map((c) => (
           <Row key={c.entity_id} icon={c.kind === "door" ? "door" : "win"}
             title={c.name} sub={`${contactKind(c)}kontakt`}
@@ -532,26 +576,25 @@ function Alarm({ state, back, post, toast, showToast }) {
         <Row icon="person" title="Bewegung Eingang" sub="Keypad"
           right={<State>{state.keypad_motion ? "Bewegung" : "Ruhig"}</State>} />
       </div>
-      <h2>Signal</h2>
-      <div className="rows">
-        {state.siren && (
-          <Row icon="siren" title="Sirene" sub="Alle Geräte"
-            right={<Toggle on={state.siren.on} />}
-            onClick={() => post("api/switch",
-              { which: "siren", on: !state.siren.on },
-              (s) => ({ ...s, siren: { ...s.siren, on: !s.siren.on } }))} />
-        )}
-        {state.chirps && (
-          <Row icon="bell" title="Türklingel-Ton" sub="Chirps bei Öffnen"
-            right={<Toggle on={state.chirps.on} />}
-            onClick={() => post("api/switch",
-              { which: "chirps", on: !state.chirps.on },
-              (s) => ({ ...s, chirps: { ...s.chirps, on: !s.chirps.on } }))} />
-        )}
-      </div>
-      <footer><span>{alarm?.since
-        ? `Zuletzt geändert ${agoLabel(alarm.since)}` : ""}</span>
-        <span>{alarm?.code_required ? "Code erforderlich" : "Ohne Code"}</span></footer>
+      {(state.siren || state.chirps) && (<>
+        <h2>Signal</h2>
+        <div className="rows compact">
+          {state.siren && (
+            <Row icon="siren" title="Sirene" sub="Alle Geräte"
+              right={<Toggle on={state.siren.on} />}
+              onClick={() => post("api/switch",
+                { which: "siren", on: !state.siren.on },
+                (s) => ({ ...s, siren: { ...s.siren, on: !s.siren.on } }))} />
+          )}
+          {state.chirps && (
+            <Row icon="bell" title="Türklingel-Ton" sub="Chirps bei Öffnen"
+              right={<Toggle on={state.chirps.on} />}
+              onClick={() => post("api/switch",
+                { which: "chirps", on: !state.chirps.on },
+                (s) => ({ ...s, chirps: { ...s.chirps, on: !s.chirps.on } }))} />
+          )}
+        </div>
+      </>)}
       {toast}
     </>
   );
@@ -562,7 +605,10 @@ function Cameras({ state, go, back }) {
     <>
       <NavBack title="Kameras" back={back} />
       <div className="sub" style={{ marginTop: 16 }}>
-        {state.cameras.length} Kameras · Alle verbunden</div>
+        {state.cameras.length} Kameras{
+          state.cameras.some((c) => !c.available)
+            ? ` · ${state.cameras.filter((c) => !c.available).length} nicht verfügbar`
+            : ""}</div>
       <div className="cams">
         {state.cameras.map((cam) => {
           const recent = cam.last_motion
@@ -583,9 +629,7 @@ function Cameras({ state, go, back }) {
           );
         })}
       </div>
-      <div className="note">Tippen für Live-Bild und Verlauf.<br />
-        Aufnahmen bleiben in der Ring-App.</div>
-      <footer><span>Ring Protect aktiv</span><span /></footer>
+      <div className="note">Tippen für Live-Bild.</div>
     </>
   );
 }
@@ -627,57 +671,47 @@ function CameraDetail({ state, cam, go, back }) {
   );
 }
 
-function Leave({ state, go, home, act }) {
+function Leave({ state, home, act }) {
   const open = openContacts(state);
   const openNames = open.map((c) => c.name).join(", ");
+  const staying = personsHome(state);
+  if (staying.length > 0 && !open.length) {
+    const names = staying.map((p) => p.name).join(" und ");
+    return (
+      <>
+        <NavX title="Verlassen" home={home} />
+        <div className="big">{names} {staying.length > 1 ? "bleiben" : "bleibt"}<br />
+          <span className="dim">zu Hause.</span></div>
+        <Persons persons={state.persons} />
+        <div className="sub" style={{ marginTop: 18 }}>
+          {actionSub(state, "leave")} würde alle treffen.</div>
+        <div className="spacer" />
+        <button className="btn" onClick={home}>Nur ich gehe</button>
+        <button className="btn ghost"
+          onClick={() => act("leave", "home")}>
+          Trotzdem alle verlassen</button>
+      </>
+    );
+  }
   return (
     <>
       <NavX title="Verlassen" home={home} />
       <div className="big">{open.length ? "Fast bereit." : "Bereit."}<br />
         <span className="dim">{open.length
           ? `${openNames} ist offen.` : "Alles geprüft."}</span></div>
-      <h2>Checkliste</h2>
-      <div className="rows">
+      <div className="rows" style={{ marginTop: 22 }}>
         {checklist(state).map((row) => (
           <Row key={row.title} icon={row.icon} title={row.title} sub={row.sub}
             cls={row.cls} right={<State cls={row.cls}>{row.state}</State>} />
         ))}
       </div>
+      <div className="spacer" />
       <button className="btn" onClick={() => act("leave", "home")}>
         {open.length ? "Trotzdem verlassen" : "Verlassen"}</button>
       {open.length > 0 && (
         <button className="btn ghost" onClick={home}>
           {openNames} erst schließen</button>
       )}
-      <footer><span>{state.persons.filter((p) => p.home).length} zu Hause</span>
-        <span /></footer>
-    </>
-  );
-}
-
-function Arrive({ state, home, act }) {
-  return (
-    <>
-      <NavX title="Ankommen" home={home} />
-      <div className="big">Willkommen zurück.<br />
-        <span className="dim">Haus ist bereit.</span></div>
-      <Persons persons={state.persons} />
-      <h2>Erledigt</h2>
-      <div className="rows">
-        <Row icon="shield" title="Alarm aus" sub="Wird entschärft" cls="ok"
-          right={<State cls="ok">OK</State>} />
-        <Row icon="bulb" title="Licht an" sub="Flur und Küche 40 %" cls="ok"
-          right={<State cls="ok">OK</State>} />
-        <Row icon="thermo" title="Heizung" sub="Zeitplan läuft" cls="ok"
-          right={<State cls="ok">OK</State>} />
-        <Row icon="door" title="Türen und Fenster"
-          sub={state.contacts.some((c) => c.open)
-            ? "Etwas ist offen" : "Alle geschlossen"} cls="ok"
-          right={<State cls="ok">OK</State>} />
-      </div>
-      <button className="btn" onClick={() => act("arrive", "home")}>Zuhause</button>
-      <footer><span>{state.mode_since
-        ? `Abwesend seit ${timeLabel(state.mode_since)}` : ""}</span><span /></footer>
     </>
   );
 }
@@ -730,10 +764,17 @@ function Settings({ state, home, post }) {
     || { path: link.path, title: link.title || link.path,
          sub: "App öffnen", icon: "app" };
   const choices = unselectedAppPanels(panels, selected);
-  const rows = [
-    ["leave", "Verlassen", "Alarm scharf, Licht aus, Heizung 20°", "leave_alarm"],
-    ["moon", "Nacht", "Alarm Zuhause, Licht aus", "night_alarm"],
-    ["home", "Ankommen", "Alarm aus, Licht Flur an", "arrive_alarm"],
+  const groups = [
+    ["Verlassen", [
+      ["shield", "Alarm", "Scharf · Abwesend", "leave_alarm"],
+      ["bulb", "Licht", "Alles aus", "leave_lights"],
+      ["thermo", "Heizung", "Abwesend 20,0°", "leave_heating"]]],
+    ["Nacht", [
+      ["shield", "Alarm", "Scharf · Zuhause", "night_alarm"],
+      ["bulb", "Licht", "Alles aus", "night_lights"]]],
+    ["Ankommen & Aufstehen", [
+      ["shield", "Alarm", "Aus", "arrive_alarm"],
+      ["bulb", "Licht", "Nur bei Ankommen", "arrive_lights"]]],
   ];
   const exc = [
     ["bell", "Ring-Bewegung", "Bewegung an Zaun und Tür", "exc_motion"],
@@ -744,13 +785,18 @@ function Settings({ state, home, post }) {
     <>
       <NavX title="Einstellungen" home={home} />
       <div className="scroll">
-        <h2 style={{ marginTop: 18 }}>Haus-Modus</h2>
-        <div className="rows">
-          {rows.map(([icon, title, sub, key]) => (
-            <Row key={key} icon={icon} title={title} sub={sub}
-              right={<Toggle on={s[key]} />} onClick={() => toggle(key)} />
-          ))}
-        </div>
+        {groups.map(([label, rows]) => (
+          <div key={label}>
+            <h2 style={{ marginTop: 18 }}>{label}</h2>
+            <div className="rows">
+              {rows.map(([icon, title, sub, key]) => (
+                <Row key={key} icon={icon} title={title} sub={sub}
+                  right={<Toggle on={s[key]} />}
+                  onClick={() => toggle(key)} />
+              ))}
+            </div>
+          </div>
+        ))}
         <h2>Ausnahmen & Abholung</h2>
         <div className="rows">
           {exc.map(([icon, title, sub, key]) => (
@@ -801,7 +847,7 @@ function Settings({ state, home, post }) {
           </div>
         )}
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.6</span></footer>
+      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.7</span></footer>
     </>
   );
 }
@@ -816,7 +862,7 @@ function ExceptionDetail({ exc, go, home, back, post }) {
     <>
       <NavBack title="Ausnahme" back={back} />
       <div className="hero">
-        <div className="badge">BEWEGUNG</div>
+        {exc.kind === "motion" && <div className="badge">BEWEGUNG</div>}
         {exc.camera_id && (
           <Snapshot cam={{ entity_id: exc.camera_id, last_motion: exc.at }} />)}
         <Icon n="cam" />
@@ -834,15 +880,13 @@ function ExceptionDetail({ exc, go, home, back, post }) {
         <button className="btn ghost" onClick={() => done(false)}>Erledigt</button>
         <button className="btn ghost" onClick={() => done(true)}>1 Std. stumm</button>
       </div>
-      <div className="note">Aufnahme in Ring gespeichert.<br />
-        Casa zeigt nur, was dich braucht.</div>
-      <footer><span /><span /></footer>
+      <div className="spacer" />
     </>
   );
 }
 
 function App() {
-  const { state, post } = useCasaState();
+  const { state, post, stale, lastSeen, refresh } = useCasaState();
   const [stack, setStack] = useState(() => {
     const initial = location.hash.replace("#", "");
     if (initial.startsWith("camera:"))
@@ -864,19 +908,22 @@ function App() {
     setTimeout(() => setToastText(""), 4200);
   };
   const act = async (action, next = null) => {
-    const modes = { leave: "away", night: "night", arrive: "home", wake: "home" };
+    // No optimistic house mode: the mode (and its calm headline)
+    // only appears once the alarm really took the state. Lights
+    // still paint same-frame.
     const data = await post("api/action", { action }, (s) => ({
-      ...s, ...(modes[action] ? { mode: modes[action] } : {}),
-      ...(action === "all_off" || action === "leave" || action === "night"
-        ? { lights_on: 0 } : {}),
-      ...(action === "all_on" ? { lights_on: s.lights_total ?? s.lights_on } : {}),
+      ...s,
+      ...(action === "all_off" ? { lights_on: 0 } : {}),
+      ...(action === "all_on"
+        ? { lights_on: s.lights_total ?? s.lights_on } : {}),
     }));
     if (data.failures?.length) showToast(data.failures[0]);
-    if (next) go(next);
+    if (next && data.ok !== false) go(next);
   };
 
   if (!state) return <div className="app" />;
-  const props = { state, go, back, home, post, act, toast, showToast };
+  const props = { state, go, back, home, post, act, toast, showToast,
+                  stale, lastSeen, refresh };
   return (
     <div className="app">
       {screen === "alarm" ? <Alarm {...props} />

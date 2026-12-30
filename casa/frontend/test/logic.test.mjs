@@ -205,3 +205,39 @@ test("updates icon count only when updates exist", () => {
   assert.equal(updatesCount({}), 0);
   assert.equal(updatesCount({ updates: -2 }), 0);
 });
+
+import { actionSub, isStale, personsHome } from "../src/logic.js";
+
+test("headline truth in away/night, triggered first", () => {
+  const base = { persons: [{ home: false }], exceptions: [],
+                 contacts: [], settings: { leave_alarm: true,
+                                            night_alarm: true } };
+  assert.deepEqual(headline({ ...base, mode: "away",
+    alarm: { state: "disarmed" } }), ["Nicht gesichert.", "Alarm ist aus."]);
+  assert.deepEqual(headline({ ...base, mode: "away",
+    alarm: { state: "armed_away" } }),
+    ["Niemand zu Hause.", "Haus ist gesichert."]);
+  assert.deepEqual(headline({ ...base, mode: "night",
+    alarm: { state: "triggered" } }),
+    ["Alarm ausgelöst.", "Bitte prüfen."]);
+  assert.deepEqual(headline({ ...base, mode: "away",
+    alarm: { state: "armed_away" },
+    exceptions: [{ severity: "needs" }] }),
+    ["Eine Sache", "braucht dich."]);
+  assert.deepEqual(headline({ ...base, mode: "night",
+    alarm: { state: "armed_home" },
+    contacts: [{ name: "Terrassentür", kind: "door", open: true }] }),
+    ["Terrassentür ist offen.", "Bitte schließen."]);
+});
+
+test("honest action subs, partner guard, stale", () => {
+  const state = { settings: { leave_alarm: true, leave_lights: false,
+    leave_heating: true, arrive_alarm: true, arrive_lights: true },
+    persons: [{ name: "Anna", home: true }, { name: "Ben", home: false }] };
+  assert.equal(actionSub(state, "leave"), "Alarm scharf, Heizung 20°");
+  assert.equal(actionSub(state, "wake"), "Alarm aus");
+  assert.deepEqual(personsHome(state).map((p) => p.name), ["Anna"]);
+  assert.equal(isStale(true, 0, 10 ** 12), false);
+  assert.equal(isStale(false, 1000, 1000 + 91000), true);
+  assert.equal(isStale(false, 1000, 1000 + 1000), false);
+});

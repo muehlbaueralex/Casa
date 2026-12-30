@@ -1,6 +1,6 @@
 [project]
 name = "casa"
-version = "0.2.6"
+version = "0.2.7"
 description = "Minimal Home Assistant control center"
 requires-python = ">=3.12"
 dependencies = [

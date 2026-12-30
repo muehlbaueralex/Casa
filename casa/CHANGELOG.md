@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.7
+
+- Blind-test truth round, clean and quiet: the house mode only
+  changes when the alarm really took the state (alarm step first,
+  rejection keeps the mode and runs nothing else), and the
+  headline tells the truth in every mode — triggered alarm and
+  exceptions outrank the calm sentence, "gesichert/ruhig" only
+  when the panel is armed.
+- Partner guard: Verlassen names who is still home and offers
+  "Nur ich gehe" instead of arming away over them.
+- Alarm screen has "Alarm aus" whenever the panel is armed or
+  triggered; no hardcoded "Verbunden/Ring Protect" reassurance.
+- Motion hints can be erledigt right on Home; tapping opens the
+  detail with camera, erledigt and 1 Std. stumm.
+- Honest settings: every mode step (alarm/light/heating) has its
+  own toggle, action subtitles and checklist only promise steps
+  that are on, no heating claim without a heating step.
+- Stale state looks stale: "Stand unbekannt" with last-seen time
+  and reconnect, actions disabled instead of fake calm.
+- Waste, siren and chirps are discovered live (calendar/switch
+  entities), not mock-only; "Alles an" at night dims to 25 %.
+
 ## 0.2.6
 
 - Home Fit A at the real 402x722 iframe size: no captions

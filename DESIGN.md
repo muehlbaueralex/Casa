@@ -196,8 +196,40 @@ mode across alarm, lights and heating.
   with camera/erledigt/stumm. Dismiss/snooze is app state;
   nothing is invented — unknown stays "Status unbekannt".
 - **Settings** toggles persist in `/data/casa-state.json`:
-  mode behaviour (Verlassen/Nacht/Ankommen steps) and which
-  exception kinds show. Tracker assignment stays HA UI.
+  every mode step (alarm/light/heating per action) has its own
+  toggle, and action subtitles/checklist only promise steps that
+  are on — no heating claim without a heating step (0.2.7).
+  Tracker assignment stays HA UI.
+- **Alarm truth (0.2.7, blind test):** the house mode only
+  changes when the panel really took the requested state. The
+  alarm step runs first and alone; on rejection nothing else
+  runs, the mode stays, and the toast names the reason. The
+  headline tells the truth in every mode: triggered alarm and
+  Braucht-dich exceptions outrank the calm sentence in
+  Abwesend/Nacht too, and "gesichert/ruhig" appears only when
+  the panel is armed. No optimistic house mode in the UI.
+- **Partner guard (0.2.7):** Verlassen names who is still home
+  ("My bleibt zu Hause") and offers "Nur ich gehe" (no mode
+  change) before "Trotzdem alle verlassen" — never arm away,
+  lights off and heating down over a partner silently.
+- **Alarm aus (0.2.7)** sits on the Alarm screen whenever the
+  panel is armed or triggered (red when triggered). No
+  hardcoded reassurance ("Verbunden", "Ring Protect aktiv",
+  "Alle verbunden") — availability is shown as discovered.
+- **Motion erledigen (0.2.7):** the Home hint row carries a
+  quiet check button (erledigt in place); tapping opens the
+  exception detail with camera, erledigt and 1 Std. stumm —
+  own arrival no longer nags for 30 minutes.
+- **Stale looks stale (0.2.7):** offline or no fresh state for
+  90 s shows "Stand unbekannt · zuletzt HH:MM" with reconnect
+  and disabled actions instead of a calm-looking old stand.
+- Waste/siren/chirps are discovered live from calendar/switch
+  entities (0.2.7), never mock-only. "Alles an" at night dims
+  to 25 % instead of full brightness.
+- Clean over complete: one statement, one primary action,
+  secondary as quiet rows/text — no banners, no explanatory
+  paragraphs on Home or flows (blind-test screens with banners
+  were rejected as cluttered, 2026-12-30).
 
 ## Performance
 
@@ -228,6 +260,9 @@ placeholder until they fade in (0.1.2).
   (only dashboards can); a fullscreen dashboard wrapper or a
   custom panel would be needed — undecided, not faked.
 
+- 0.2.7: blind-test truth round (alarm truth, partner guard,
+  Alarm aus, motion erledigen, honest settings, stale stand,
+  live waste/siren/chirps, night dim).
 - 0.2.6: Home Fit A at real 402×722 (no captions, horizontal
   cards, grouped hint+waste, app-link pills) + HA updates
   header icon with count badge only when updates exist.

@@ -93,25 +93,66 @@ export function wasteSlot(state) {
            urgent: days <= 1 };
 }
 
+// Headline truth in every mode (blind test 0.2.7): exceptions and
+// open contacts outrank the calm mode sentence, a triggered alarm
+// outranks everything, and "gesichert/ruhig" only appears when the
+// panel really is armed. One sentence, no banner needed.
 export function headline(state) {
+  const alarm = state.alarm?.state;
+  if (alarm === "triggered") return ["Alarm ausgelöst.", "Bitte prüfen."];
   const exc = needsExceptions(state).length;
   const open = openContacts(state);
-  if (open.length && state.mode === "home" && !exc)
+  if (open.length && !exc)
     return open.length === 1
       ? [`${open[0].name} ist offen.`, "Bitte schließen."]
       : [`${open.length} Kontakte sind offen.`, "Bitte schließen."];
-  if (exc > 0 && state.mode === "home")
+  if (exc > 0)
     return exc === 1
       ? ["Eine Sache", "braucht dich."]
       : [`${exc} Dinge`, "brauchen dich."];
-  if (state.mode === "away")
+  if (state.mode === "away") {
+    if (state.settings?.leave_alarm && alarm && alarm !== "armed_away"
+        && alarm !== "arming" && alarm !== "pending")
+      return ["Nicht gesichert.", "Alarm ist aus."];
     return ["Niemand zu Hause.", "Haus ist gesichert."];
-  if (state.mode === "night") return ["Gute Nacht.", "Haus ist ruhig."];
+  }
+  if (state.mode === "night") {
+    if (state.settings?.night_alarm && alarm && alarm !== "armed_home"
+        && alarm !== "arming" && alarm !== "pending")
+      return ["Alarm ist aus.", "Haus ist nicht ruhig."];
+    return ["Gute Nacht.", "Haus ist ruhig."];
+  }
   const someoneHome = state.persons?.some((p) => p.home);
   return someoneHome
     ? ["Alles in Ordnung.", "Du bist zu Hause."]
     : ["Alles in Ordnung.", "Niemand zu Hause."];
 }
+
+// Who is still home — the partner guard on Verlassen names them
+// instead of arming away over a sleeping partner.
+export const personsHome = (state) =>
+  (state.persons || []).filter((p) => p.home);
+
+// Honest action subtitles from the active settings: Casa only
+// promises steps that are switched on. No heating claim where no
+// heating step exists (Ankommen/Aufstehen restore no schedule).
+export function actionSub(state, action) {
+  const s = state.settings || {};
+  const parts = {
+    leave: [s.leave_alarm && "Alarm scharf", s.leave_lights && "Licht aus",
+            s.leave_heating && "Heizung 20°"],
+    night: [s.night_alarm && "Alarm Zuhause", s.night_lights && "Licht aus"],
+    arrive: [s.arrive_alarm && "Alarm aus", s.arrive_lights && "Licht an"],
+    wake: [s.arrive_alarm && "Alarm aus"],
+  }[action] || [];
+  return parts.filter(Boolean).join(", ") || "Nur Modus wechseln";
+}
+
+// Stale state must look stale: offline or no fresh state for
+// 90 s means Casa shows the last stand as unknown, not as calm.
+export const STALE_MS = 90000;
+export const isStale = (live, lastSeen, now = Date.now()) =>
+  !live && (!lastSeen || now - lastSeen > STALE_MS);
 
 // Subline carries only facts no card/headline already states:
 // alarm and lamp counts live on their action cards, an open
@@ -146,7 +187,8 @@ export const weatherLabel = (weather) => {
 
 export function checklist(state) {
   const open = (state.contacts || []).filter((c) => c.open);
-  return [
+  const s = state.settings || {};
+  const rows = [
     { icon: open[0]?.kind === "door" ? "door" : "win",
       title: open.length
         ? open.map((c) => `${c.name} offen`).join(", ")
@@ -155,15 +197,21 @@ export function checklist(state) {
         ? `${open.map(contactKind).join(" und ")} vor dem Verlassen schließen`
         : "Alle geschlossen",
       state: open.length ? "Offen" : "Zu", cls: open.length ? "warn" : "ok" },
+  ];
+  if (s.leave_lights) rows.push(
     { icon: "bulb", title: "Licht",
       sub: state.lights_on > 0
         ? `${state.lights_on} Lampen an, gehen aus` : "Bereits aus",
-      state: "Auto", cls: "ok" },
+      state: "Auto", cls: "ok" });
+  if (s.leave_heating) rows.push(
     { icon: "thermo", title: "Heizung", sub: "Abwesend 20,0°",
-      state: "Auto", cls: "ok" },
-    { icon: "shield", title: "Alarm", sub: "Wird scharf · Abwesend",
-      state: "Auto", cls: "ok" },
-  ];
+      state: "Auto", cls: "ok" });
+  rows.push(
+    { icon: "shield", title: "Alarm",
+      sub: s.leave_alarm ? "Wird scharf · Abwesend" : "Bleibt unverändert",
+      state: s.leave_alarm ? "Auto" : "Aus",
+      cls: s.leave_alarm ? "ok" : "" });
+  return rows;
 }
 
 // Navigation is a stack: back returns to the previous screen

@@ -135,18 +135,20 @@ def _mock_raw() -> dict:
     away = scenario == "away"
     night = scenario == "night"
     exc = scenario == "exceptions"
+    triggered = scenario == "triggered"
     return {
         "persons": [
             {"entity_id": "person.anna", "name": "Anna",
              "state": "not_home" if away else "home",
              "since": _iso(420 if away else 95)},
             {"entity_id": "person.ben", "name": "Ben",
-             "state": "home" if night else "not_home",
+             "state": "home" if night or scenario == "partner" else "not_home",
              "since": _iso(300 if night else 240)},
         ],
         "alarm": {"entity_id": "alarm_control_panel.home",
                   "name": "Ring Alarm",
-                  "state": ("armed_away" if away else
+                  "state": ("triggered" if triggered else
+                            "armed_away" if away else
                             "armed_home" if night else "disarmed"),
                   "code_required": False, "since": _iso(420 if away else 60)},
         "contacts": [
@@ -184,6 +186,7 @@ def _mock_raw() -> dict:
         "temp": 20.0 if (away or night) else 22.0,
         "weather": {"temp": 9.9, "condition": "rainy"},
         "waste": {"label": "Papier", "in_days": 1 if exc else 2},
+        "waste_start": None,
         "siren": {"entity_id": "switch.siren", "on": False},
         "chirps": {"entity_id": "switch.chirps", "on": True},
         "mode_helper": None,
@@ -256,6 +259,23 @@ TEMPLATE = """
   {% set ns.climates = ns.climates + [s.entity_id] %}
   {% if s.attributes.get('current_temperature') is number %}
     {% set ns.temps = ns.temps + [s.attributes.current_temperature] %}
+  {% endif %}
+{% endfor %}
+{% for s in states.switch %}
+  {% set nm = (s.entity_id ~ ' ' ~ s.name) | lower %}
+  {% if ns.siren is none and ('siren' in nm) %}
+    {% set ns.siren = {'entity_id': s.entity_id, 'on': s.state == 'on'} %}
+  {% elif ns.chirps is none and ('chirp' in nm) %}
+    {% set ns.chirps = {'entity_id': s.entity_id, 'on': s.state == 'on'} %}
+  {% endif %}
+{% endfor %}
+{% for s in states.calendar %}
+  {% set nm = (s.entity_id ~ ' ' ~ s.name ~ ' '
+      ~ s.attributes.get('message', '')) | lower %}
+  {% if ns.waste is none and ('papier' in nm or 'müll' in nm
+      or 'muell' in nm or 'waste' in nm or 'abholung' in nm) %}
+    {% set ns.waste = {'label': s.attributes.get('message') or s.name,
+      'start': s.attributes.get('start_time')} %}
   {% endif %}
 {% endfor %}
 {% for s in states.weather %}
@@ -547,6 +567,20 @@ def derive(raw: dict) -> dict:
     # Waste (Papier) is not an exception: Home shows it in its own
     # slot under the exceptions, app links stay the footer.
     waste = raw.get("waste")
+    if waste and waste.get("in_days") is None and waste.get("start"):
+        try:
+            start = datetime.fromisoformat(
+                str(waste["start"]))
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=UTC)
+            days = (start.date() - datetime.now(UTC).date()).days
+            waste = ({"label": waste.get("label") or "Müll",
+                      "in_days": days} if 0 <= days <= 3 else None)
+        except ValueError:
+            waste = None
+    elif waste and waste.get("in_days") is not None:
+        waste = {"label": waste.get("label") or "Müll",
+                 "in_days": waste["in_days"]}
     suggestion = None
     if mode == "away" and any(p["home"] for p in persons):
         suggestion = "arrive"
@@ -855,20 +889,34 @@ def _mode_plan(action: str, raw: dict, code: str | None) -> list[dict]:
     elif action == "all_off":
         lights_off()
     elif action == "all_on":
+        # At night "Alles an" must not blast full brightness.
+        data = {"brightness_pct": 25} if app_state["mode"] == "night" else {}
         plan += [{"domain": "light", "service": "turn_on",
-                  "entity_id": eid, "data": {}}
+                  "entity_id": eid, "data": data}
                  for eid in raw.get("light_ids", [])]
+    return plan
+
+
+def _helper_plan(action: str, raw: dict) -> list[dict]:
     helper = raw.get("mode_helper")
     target = {"leave": "Abwesend", "night": "Nacht",
               "arrive": "Zuhause", "wake": "Zuhause"}.get(action)
-    if helper and target:
-        option = target if target in helper.get("options", []) else None
-        if option:
-            plan.append({"domain": "input_select",
-                         "service": "select_option",
-                         "entity_id": helper["entity_id"],
-                         "data": {"option": option}})
-    return plan
+    if helper and target and target in helper.get("options", []):
+        return [{"domain": "input_select", "service": "select_option",
+                 "entity_id": helper["entity_id"],
+                 "data": {"option": target}}]
+    return []
+
+
+# Alarm truth (blind test 0.2.7): the house mode only changes when
+# the alarm actually took the requested state. The alarm step runs
+# first and alone; on rejection nothing else runs and the mode
+# stays where it was — Casa never claims "gesichert" over a
+# disarmed panel.
+EXPECTED_ALARM = {"leave": "armed_away", "night": "armed_home",
+                  "arrive": "disarmed", "wake": "disarmed"}
+ALARM_SETTING = {"leave": "leave_alarm", "night": "night_alarm",
+                 "arrive": "arrive_alarm", "wake": "arrive_alarm"}
 
 
 @app.post("/api/action")
@@ -878,7 +926,24 @@ async def post_action(body: ActionIn):
     if body.action not in (*targets, "all_off", "all_on"):
         raise HTTPException(400, "Unbekannte Aktion")
     await store.refresh()
-    failures = await run_plan(_mode_plan(body.action, store.raw, body.code))
+    plan = _mode_plan(body.action, store.raw, body.code)
+    alarm_steps = [c for c in plan
+                   if c["domain"] == "alarm_control_panel"]
+    rest = [c for c in plan if c["domain"] != "alarm_control_panel"]
+    failures: list[str] = []
+    if alarm_steps:
+        failures = await run_plan(alarm_steps)
+        await store.refresh(force=True)
+        expected = EXPECTED_ALARM.get(body.action)
+        if not failures and expected:
+            reason = alarm_reject_reason(store.raw, expected)
+            if reason:
+                failures = [reason]
+    if failures:
+        # Mode unchanged, remaining steps not run: no false calm.
+        return {"ok": False, "failures": failures,
+                "state": dict(store.state, live=store.live)}
+    failures = await run_plan(rest + _helper_plan(body.action, store.raw))
     async with _lock:
         if body.action in targets:
             app_state["mode"] = targets[body.action]

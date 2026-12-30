@@ -219,3 +219,54 @@ def test_updates_count_from_template_and_derive():
     msg = {"event": {"event_type": "state_changed",
                      "data": {"entity_id": "update.core"}}}
     assert main.ws_event_relevant(msg) is True
+
+
+def test_waste_calendar_start_becomes_in_days():
+    from datetime import UTC, datetime, timedelta
+    raw = main._mock_raw()
+    raw["waste"] = {"label": "Papier",
+                    "start": (datetime.now(UTC)
+                              + timedelta(days=1)).isoformat()}
+    assert main.derive(raw)["waste"] == {"label": "Papier", "in_days": 1}
+    raw["waste"] = {"label": "Papier",
+                    "start": (datetime.now(UTC)
+                              + timedelta(days=9)).isoformat()}
+    assert main.derive(raw)["waste"] is None
+    assert "states.calendar" in main.TEMPLATE
+    assert "states.switch" in main.TEMPLATE
+
+
+def test_helper_plan_separate_from_mode_plan():
+    raw = main._mock_raw()
+    raw["mode_helper"] = {"entity_id": "input_select.haus_modus",
+                          "state": "Zuhause",
+                          "options": ["Zuhause", "Abwesend", "Nacht"]}
+    assert all(c["domain"] != "input_select"
+               for c in main._mode_plan("leave", raw, None))
+    assert main._helper_plan("leave", raw)[0]["data"] == {"option": "Abwesend"}
+
+
+def test_all_on_dim_at_night():
+    raw = main._mock_raw()
+    main.app_state["mode"] = "night"
+    try:
+        plan = main._mode_plan("all_on", raw, None)
+        assert all(p["data"] == {"brightness_pct": 25} for p in plan)
+    finally:
+        main.app_state["mode"] = "home"
+
+
+def test_leave_rejected_alarm_keeps_mode():
+    import asyncio
+    main.mock_raw["contacts"][1]["open"] = True
+    main.mock_raw["alarm"]["state"] = "disarmed"
+    main.app_state["mode"] = "home"
+    lights_before = main.mock_raw["lights_on"]
+    try:
+        result = asyncio.run(main.post_action(main.ActionIn(action="leave")))
+        assert result["ok"] is False
+        assert "Terrassentür offen" in result["failures"][0]
+        assert main.app_state["mode"] == "home"
+        assert main.mock_raw["lights_on"] == lights_before
+    finally:
+        main.mock_raw["contacts"][1]["open"] = False

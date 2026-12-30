@@ -123,3 +123,10 @@ h2{margin:20px 0 8px}
 .app:has(.suggest) .action{min-height:76px}
 .app:has(.suggest) .info-group .row{min-height:56px;padding:10px 16px}
 .app:has(.suggest) .suggest{margin-top:10px;padding:10px 14px}
+.spacer{flex:1}
+.btn.danger{background:#ff453a;color:#fff}
+.action:disabled{opacity:.45}
+.stale-line{margin-top:10px;font-size:15px;color:#ff9f0a;font-weight:600;padding:0}
+.done-btn{margin-left:auto;width:34px;height:34px;border-radius:50%;background:rgba(48,209,88,.16);color:#30d158;display:grid;place-items:center;flex:none}
+.done-btn svg{width:17px;height:17px}
+.rows.compact .row{padding:11px 16px}
