@@ -241,3 +241,40 @@ test("honest action subs, partner guard, stale", () => {
   assert.equal(isStale(false, 1000, 1000 + 91000), true);
   assert.equal(isStale(false, 1000, 1000 + 1000), false);
 });
+
+import { alarmDelayLeft, alarmLabel, alarmProgress, countdownLabel }
+  from "../src/logic.js";
+
+test("arming countdown and button progress from reported delay", () => {
+  const since = "2026-12-31T00:00:00Z";
+  const alarm = { state: "arming", target: "armed_away",
+                  delay: 30, since };
+  const now = Date.parse(since) + 12000;
+  assert.equal(alarmDelayLeft(alarm, now), 18);
+  assert.equal(alarmProgress(alarm, now), 0.4);
+  assert.equal(countdownLabel(18), "0:18");
+  assert.equal(alarmLabel(alarm, now), "Wird scharf · Abwesend · 0:18");
+  assert.deepEqual(
+    headline({ mode: "away", persons: [], exceptions: [], contacts: [],
+               alarm }, now),
+    ["Alarm wird scharf.", "Noch 0:18 Austrittszeit."]);
+});
+
+test("arming without reported delay invents no seconds", () => {
+  const alarm = { state: "arming", target: "armed_away", delay: null,
+                  since: "2026-12-31T00:00:00Z" };
+  assert.equal(alarmDelayLeft(alarm), null);
+  assert.equal(alarmProgress(alarm), null);
+  assert.equal(alarmLabel(alarm), "Wird scharf · Abwesend");
+});
+
+test("pending is entry delay, disarming is honest", () => {
+  const base = { mode: "away", persons: [], exceptions: [], contacts: [] };
+  assert.deepEqual(
+    headline({ ...base, alarm: { state: "pending", delay: null } }),
+    ["Eingangszeit läuft.", "Alarm jetzt deaktivieren."]);
+  assert.deepEqual(
+    headline({ ...base, alarm: { state: "disarming" } }),
+    ["Alarm wird deaktiviert.", "Einen Moment."]);
+  assert.equal(alarmLabel({ state: "pending" }), "Eingangszeit läuft");
+});

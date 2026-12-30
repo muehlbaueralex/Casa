@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
-import { actionSub, agoLabel, alarmLabel, alarmRejectToast, checklist,
+import { actionSub, agoLabel, alarmDelayLeft, alarmLabel, alarmProgress,
+         alarmRejectToast, alarmTarget, checklist, countdownLabel,
          contactKind, appPanels, exceptionSummary, headline, hintExceptions,
          isStale, lightsAction, MAX_APP_LINKS, needsExceptions, livePill,
          motionLabel, personsHome, selectedAppLinks, unselectedAppPanels,
@@ -135,10 +136,15 @@ function useCasaState() {
   }, [apply, refresh]);
 
   const [, setTick] = useState(0);
+  const transitioning = ["arming", "pending", "disarming"]
+    .includes(state?.alarm?.state);
   useEffect(() => {
-    const id = setInterval(() => setTick((t) => t + 1), 15000);
+    // 1 s tick only while an exit/entry delay counts down in the
+    // button; otherwise the calm 15 s label refresh.
+    const id = setInterval(() => setTick((t) => t + 1),
+                           transitioning ? 1000 : 15000);
     return () => clearInterval(id);
-  }, []);
+  }, [transitioning]);
   return { state, live, lastSeen, stale: isStale(live, lastSeen),
            refresh, post };
 }
@@ -393,14 +399,18 @@ function Overview({ state, go, act, toast, showToast, stale, lastSeen,
     () => act(lights.action)];
   const actions = state.mode === "away" ? [
     ["home", "Ankommen", actionSub(state, "arrive"), "primary", () => act("arrive")],
-    ["shield", "Alarm", alarmLabel(state.alarm?.state),
-      state.alarm?.state?.startsWith("armed") ? "active" : "", () => go("alarm")],
+    ["shield", "Alarm", alarmLabel(state.alarm),
+      state.alarm?.state?.startsWith("armed") ? "active"
+        : ["arming", "pending"].includes(state.alarm?.state)
+          ? "arming" : "", () => go("alarm")],
     ["moon", "Nacht", actionSub(state, "night"), "", () => act("night")],
     lightsBtn,
   ] : state.mode === "night" ? [
     ["home", "Aufstehen", actionSub(state, "wake"), "primary", () => act("wake")],
-    ["shield", "Alarm", alarmLabel(state.alarm?.state),
-      state.alarm?.state?.startsWith("armed") ? "active" : "", () => go("alarm")],
+    ["shield", "Alarm", alarmLabel(state.alarm),
+      state.alarm?.state?.startsWith("armed") ? "active"
+        : ["arming", "pending"].includes(state.alarm?.state)
+          ? "arming" : "", () => go("alarm")],
     lightsBtn,
     ["leave", "Verlassen", "Alarm scharf, alles aus", "", () => go("leave")],
   ] : [
@@ -408,7 +418,9 @@ function Overview({ state, go, act, toast, showToast, stale, lastSeen,
         ? `Erst ${open.map((c) => c.name).join(", ")} schließen`
         : actionSub(state, "leave"),
       "primary", () => go("leave")],
-    ["shield", "Alarm", alarmLabel(state.alarm?.state), "", () => go("alarm")],
+    ["shield", "Alarm", alarmLabel(state.alarm),
+      ["arming", "pending"].includes(state.alarm?.state) ? "arming" : "",
+      () => go("alarm")],
     lightsBtn,
     ["moon", "Nacht", actionSub(state, "night"), "", () => act("night")],
   ];
@@ -417,7 +429,7 @@ function Overview({ state, go, act, toast, showToast, stale, lastSeen,
     : { motion: "bell", waste: "bin" }[e.kind] || "bell";
   return (
     <>
-      <header><div className="name">Casa</div>
+      <header>
         <div className="head-actions">
           {updatesCount(state) > 0 && (
             <button className="gear upd"
@@ -540,30 +552,98 @@ function Overview({ state, go, act, toast, showToast, stale, lastSeen,
 
 function Alarm({ state, back, post, toast, showToast }) {
   const alarm = state.alarm;
-  const armed = alarm && alarm.state !== "disarmed";
-  const disarm = async () => {
-    const data = await post("api/alarm", { mode: "disarmed" }, (s) => ({
-      ...s, alarm: { ...s.alarm, state: "disarmed" },
-    }));
-    const msg = alarmRejectToast(data.state || state, "disarmed",
+  // Local tap target: the loading button paints in the same frame,
+  // before HA confirms `arming`. Zuhause/Inaktiv are immediate;
+  // Abwesend runs the Ring exit delay as button progress.
+  const [tapTarget, setTapTarget] = useState(null);
+  const transitioning = ["arming", "pending", "disarming"]
+    .includes(alarm?.state);
+  const target = transitioning ? alarmTarget(alarm, tapTarget) : tapTarget;
+  useEffect(() => {
+    if (!transitioning && alarm?.state === tapTarget) setTapTarget(null);
+  }, [alarm?.state, tapTarget, transitioning]);
+  const left = alarmDelayLeft(alarm);
+  const progress = alarmProgress(alarm);
+  const setAlarm = async (mode) => {
+    if (!alarm || alarm.state === mode) return;
+    if (transitioning && mode !== "disarmed") return;
+    setTapTarget(mode);
+    const optimistic = mode === "armed_away"
+      // Exit delay: never claim armed_away before the panel does.
+      ? (s) => ({ ...s, alarm: { ...s.alarm, state: "arming",
+          target: "armed_away", delay: null, delay_until: null,
+          since: new Date().toISOString() } })
+      : (s) => ({ ...s, alarm: { ...s.alarm, state: mode,
+          target: null, delay: null, delay_until: null } });
+    const data = await post("api/alarm", { mode }, optimistic);
+    const msg = alarmRejectToast(data.state || state, mode,
                                  data.failures || []);
-    if (msg) showToast(msg);
+    if (msg) { setTapTarget(null); showToast(msg); }
   };
+  const big = alarm?.state === "arming" ? "Wird scharf"
+    : alarm?.state === "pending" ? "Eingangszeit"
+    : alarm?.state === "disarming" ? "Wird deaktiviert"
+    : alarmLabel(alarm).split(" · ")[0];
+  const bigDim = alarm?.state?.startsWith("armed")
+      ? (alarm.state === "armed_home" ? "Zuhause" : "Abwesend")
+    : alarm?.state === "arming" && target
+      ? (target === "armed_home" ? "Zuhause" : "Abwesend")
+    : "";
+  const sub = !alarm ? "Kein Alarm gefunden"
+    : alarm.state === "arming"
+      ? left != null
+        ? `Austrittszeit · noch ${countdownLabel(left)} · Haus jetzt verlassen`
+        : "Austrittszeit läuft · Haus jetzt verlassen"
+    : alarm.state === "pending"
+      ? left != null
+        ? `Noch ${countdownLabel(left)} · Alarm jetzt deaktivieren`
+        : "Alarm jetzt deaktivieren"
+    : `${alarm.name}${alarm.since
+        ? ` · seit ${timeLabel(alarm.since)}` : ""}`;
   return (
     <>
       <NavBack title="Alarm" back={back} />
-      <div className="big">{alarmLabel(alarm?.state).split(" · ")[0]}
-        {alarm?.state?.startsWith("armed") && (
-          <span className="dim"> · {
-            alarm.state === "armed_home" ? "Zuhause" : "Abwesend"}</span>)}
+      <div className="big">{big}
+        {bigDim && <span className="dim"> · {bigDim}</span>}
       </div>
-      <div className="sub">{alarm
-        ? `${alarm.name}${alarm.since
-            ? ` · seit ${timeLabel(alarm.since)}` : ""}`
-        : "Kein Alarm gefunden"}</div>
-      {armed && (
-        <button className={`btn ${alarm.state === "triggered" ? "danger" : ""}`}
-          onClick={disarm}>Alarm aus</button>
+      <div className="sub">{sub}</div>
+      {alarm && (
+        <div className="seg" role="group" aria-label="Alarmstatus">
+          {[["disarmed", "Inaktiv"], ["armed_home", "Zuhause"],
+            ["armed_away", "Abwesend"]].map(([mode, label]) => {
+            const loading = (transitioning && target === mode)
+              || (alarm.state === "pending" && mode === "disarmed");
+            const determinate = loading && progress != null;
+            return (
+            <button key={mode} onClick={() => setAlarm(mode)}
+              disabled={transitioning && mode !== "disarmed"}
+              className={`${alarm.state === mode ? "on" : ""}${
+                loading ? " loading" : ""}${
+                (alarm.state === "triggered" || alarm.state === "pending")
+                  && mode === "disarmed" ? " danger" : ""}`}
+              aria-busy={loading || undefined}
+              aria-pressed={alarm.state === mode}
+              aria-label={loading
+                ? `${label}, ${alarm.state === "pending"
+                    ? "Eingangszeit läuft" : "Austrittszeit läuft"}${
+                    left != null ? `, noch ${left} Sekunden` : ""}`
+                : label}>
+              {loading && (
+                <span className={`seg-progress${
+                  determinate ? "" : " indeterminate"}`}
+                  style={determinate
+                    ? { width: `${Math.round(progress * 100)}%` }
+                    : undefined} />)}
+              <span className="seg-label">
+                {loading && alarm.state !== "pending" && left == null && (
+                  <span className="spinner" aria-hidden="true" />)}
+                {label}
+                {loading && left != null && (
+                  <small>{countdownLabel(left)}</small>)}
+              </span>
+            </button>);
+          })}
+        </div>
       )}
       <h2>Sensoren</h2>
       <div className="rows compact">
@@ -847,7 +927,7 @@ function Settings({ state, home, post }) {
           </div>
         )}
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.7</span></footer>
+      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.8</span></footer>
     </>
   );
 }

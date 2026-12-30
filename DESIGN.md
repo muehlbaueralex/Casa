@@ -28,7 +28,7 @@ mode across alarm, lights and heating.
    (Ring motion, open window) replace the calm line; Verlassen
    warns when a contact is open. Waste (Papier) sits in its own
    slot directly under the exceptions.
-5. **Alarm** — mode segment Aus/Zuhause/Abwesend, all door/window
+5. **Alarm** — mode segment Inaktiv/Zuhause/Abwesend, all door/window
    contacts, keypad motion, siren + chirps toggles.
 6. **Kameras** — camera grid, last-event snapshot, BEWEGUNG
    badge, last motion per camera.
@@ -51,7 +51,7 @@ mode across alarm, lights and heating.
   Pills/toggles/buttons-pill fully round, icon buttons 36×36
   glass circles. No emojis; inline SVG line icons.
 - Header: top spacing 12 px, row 36 px, title 20 px/650.
-  Overview: app name left, updates icon (only when HA update.*
+  Overview: no app title (HA header already says Casa, 0.2.8 — content moves up), updates icon (only when HA update.*
   entities report an available update, orange count badge,
   tap opens HA's own /config/updates — Casa shows, HA
   installs, 0.2.6) + camera icon + settings gear right —
@@ -212,10 +212,25 @@ mode across alarm, lights and heating.
   ("My bleibt zu Hause") and offers "Nur ich gehe" (no mode
   change) before "Trotzdem alle verlassen" — never arm away,
   lights off and heating down over a partner silently.
-- **Alarm aus (0.2.7)** sits on the Alarm screen whenever the
-  panel is armed or triggered (red when triggered). No
+- **Alarm segment (0.2.8)** Inaktiv/Zuhause/Abwesend sits on
+  the Alarm screen (Inaktiv red when triggered), replacing the
+  lone Alarm-aus button of 0.2.7 — the panel state is switchable
+  directly, not only via house-mode actions. No
   hardcoded reassurance ("Verbunden", "Ring Protect aktiv",
   "Alle verbunden") — availability is shown as discovered.
+- **Exit delay is button progress (0.2.8):** Zuhause and
+  Inaktiv switch immediately; Abwesend runs the Ring exit
+  delay, so the Abwesend button itself is the progress bar
+  (spinner + fill + countdown when the panel reports a delay
+  length/end time; indeterminate sweep when it does not — HA
+  has no standard remaining-time attribute and Ring reports
+  only the `arming` state, so Casa invents no seconds).
+  Casa never claims `armed_away`/"gesichert" during `arming`:
+  headline "Alarm wird scharf. Austrittszeit läuft.", Inaktiv
+  stays tappable to cancel, the other mode is disabled until
+  the transition ends. `pending` is the entry delay
+  ("Eingangszeit läuft", Inaktiv red with progress), never
+  "Wird scharf"; `disarming` says so too.
 - **Motion erledigen (0.2.7):** the Home hint row carries a
   quiet check button (erledigt in place); tapping opens the
   exception detail with camera, erledigt and 1 Std. stumm —
@@ -260,6 +275,10 @@ placeholder until they fade in (0.1.2).
   (only dashboards can); a fullscreen dashboard wrapper or a
   custom panel would be needed — undecided, not faked.
 
+- 0.2.8: Home title removed (content up, icons stay),
+  Alarm Inaktiv/Zuhause/Abwesend segment, exit-delay button
+  progress (Abwesend loading/countdown, Zuhause/Inaktiv
+  immediate, pending = entry delay).
 - 0.2.7: blind-test truth round (alarm truth, partner guard,
   Alarm aus, motion erledigen, honest settings, stale stand,
   live waste/siren/chirps, night dim).

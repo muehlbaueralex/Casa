@@ -20,11 +20,64 @@ export function timeLabel(iso) {
     { hour: "2-digit", minute: "2-digit" });
 }
 
-export const alarmLabel = (state) => ({
-  disarmed: "Aus", armed_home: "Scharf · Zuhause",
-  armed_away: "Scharf · Abwesend", triggered: "Ausgelöst",
-  arming: "Wird scharf", pending: "Wird scharf",
-}[state] || "Status unbekannt");
+const alarmState = (alarm) =>
+  typeof alarm === "string" ? alarm : alarm?.state;
+
+export const alarmTarget = (alarm, localTarget = null) => {
+  const target = alarm?.target || alarm?.next_state || localTarget;
+  return ["armed_home", "armed_away", "disarmed"].includes(target)
+    ? target : null;
+};
+
+// Exit/entry delay countdown. Only integrations that report the
+// delay length (Alarmo/manual `delay`) or an end timestamp give a
+// real number; Ring via HA reports the `arming` state without a
+// remaining time, so Casa shows an indeterminate progress bar in
+// the button instead of inventing seconds.
+export function alarmDelayLeft(alarm, now = Date.now()) {
+  if (!alarm || !["arming", "pending"].includes(alarm.state)) return null;
+  const until = alarm.delay_until;
+  if (until != null) {
+    const end = typeof until === "number"
+      ? (until > 1e12 ? until : until * 1000)
+      : Date.parse(until);
+    if (Number.isFinite(end))
+      return Math.max(0, Math.ceil((end - now) / 1000));
+  }
+  const delay = Number(alarm.delay);
+  const since = Date.parse(alarm.since || "");
+  if (Number.isFinite(delay) && delay > 0 && Number.isFinite(since))
+    return Math.max(0, Math.ceil(delay - (now - since) / 1000));
+  return null;
+}
+
+export function alarmProgress(alarm, now = Date.now()) {
+  const left = alarmDelayLeft(alarm, now);
+  const delay = Number(alarm?.delay);
+  if (left == null || !Number.isFinite(delay) || delay <= 0) return null;
+  return Math.min(1, Math.max(0, 1 - left / delay));
+}
+
+export const countdownLabel = (seconds) => seconds == null ? ""
+  : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
+export function alarmLabel(alarm, now = Date.now()) {
+  const state = alarmState(alarm);
+  const left = typeof alarm === "object" ? alarmDelayLeft(alarm, now) : null;
+  const count = left == null ? "" : ` · ${countdownLabel(left)}`;
+  if (state === "arming") {
+    const target = alarmTarget(alarm);
+    const where = target === "armed_away" ? "Abwesend"
+      : target === "armed_home" ? "Zuhause" : "";
+    return `Wird scharf${where ? ` · ${where}` : ""}${count}`;
+  }
+  return {
+    disarmed: "Aus", armed_home: "Scharf · Zuhause",
+    armed_away: "Scharf · Abwesend", triggered: "Ausgelöst",
+    pending: `Eingangszeit läuft${count}`,
+    disarming: "Wird deaktiviert",
+  }[state] || "Status unbekannt";
+}
 
 export const openContacts = (state) =>
   (state.contacts || []).filter((c) => c.open);
@@ -57,7 +110,7 @@ export function alarmRejectToast(state, requested, failures = []) {
       ? failures[0] : `Alarm nicht übernommen: ${failures[0]}`;
   const current = state.alarm?.state;
   if (!current || current === requested
-      || ["arming", "pending"].includes(current)) return "";
+      || ["arming", "pending", "disarming"].includes(current)) return "";
   const open = openContacts(state);
   const reason = open.length
     ? `${open.map((c) => c.name).join(", ")} offen`
@@ -97,9 +150,25 @@ export function wasteSlot(state) {
 // open contacts outrank the calm mode sentence, a triggered alarm
 // outranks everything, and "gesichert/ruhig" only appears when the
 // panel really is armed. One sentence, no banner needed.
-export function headline(state) {
+export function headline(state, now = Date.now()) {
   const alarm = state.alarm?.state;
   if (alarm === "triggered") return ["Alarm ausgelöst.", "Bitte prüfen."];
+  if (alarm === "pending") {
+    const left = alarmDelayLeft(state.alarm, now);
+    return ["Eingangszeit läuft.",
+            left == null ? "Alarm jetzt deaktivieren."
+                         : `Noch ${countdownLabel(left)} · deaktivieren.`];
+  }
+  if (alarm === "arming") {
+    const left = alarmDelayLeft(state.alarm, now);
+    const target = alarmTarget(state.alarm);
+    return ["Alarm wird scharf.",
+            left != null ? `Noch ${countdownLabel(left)} Austrittszeit.`
+              : target === "armed_away" ? "Austrittszeit läuft."
+              : "Einen Moment."];
+  }
+  if (alarm === "disarming")
+    return ["Alarm wird deaktiviert.", "Einen Moment."];
   const exc = needsExceptions(state).length;
   const open = openContacts(state);
   if (open.length && !exc)
@@ -208,8 +277,11 @@ export function checklist(state) {
       state: "Auto", cls: "ok" });
   rows.push(
     { icon: "shield", title: "Alarm",
-      sub: s.leave_alarm ? "Wird scharf · Abwesend" : "Bleibt unverändert",
-      state: s.leave_alarm ? "Auto" : "Aus",
+      sub: state.alarm?.state === "arming"
+        ? alarmLabel(state.alarm)
+        : s.leave_alarm ? "Wird scharf · Abwesend" : "Bleibt unverändert",
+      state: state.alarm?.state === "arming" ? "Läuft"
+        : s.leave_alarm ? "Auto" : "Aus",
       cls: s.leave_alarm ? "ok" : "" });
   return rows;
 }

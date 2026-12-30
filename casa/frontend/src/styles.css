@@ -3,11 +3,10 @@ html{background:#000;color-scheme:dark}
 body{background:#000;color:#fff}
 .app{max-width:760px;margin:0 auto;height:100dvh;overflow:hidden;padding:14px 16px 20px;position:relative;display:flex;flex-direction:column}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
-header{display:flex;justify-content:space-between;align-items:center;height:36px;flex:none}
-header .name{font-size:20px;font-weight:650;letter-spacing:-.02em}
+header{display:flex;justify-content:flex-end;align-items:center;height:36px;flex:none}
 .gear{width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.08);display:grid;place-items:center;color:#d6d6da;backdrop-filter:blur(8px)}
 svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.status{margin-top:20px}
+.status{margin-top:14px}
 h1{font-size:34px;line-height:1.12;font-weight:700;letter-spacing:-.03em}
 h1 .dim,.big .dim{color:#8e8e93}
 .sub{margin-top:10px;font-size:16px;color:#aeaeb2;line-height:1.4}
@@ -49,6 +48,7 @@ footer{margin-top:auto;padding-top:14px;display:flex;justify-content:space-betwe
 .seg button.on{background:#fff;color:#000}
 .seg small{display:block;font-size:11px;font-weight:500;color:#8e8e93;margin-top:3px}
 .seg button.on small{color:#636366}
+.seg button.danger{background:#ff453a;color:#fff}
 .toggle{margin-left:auto;width:48px;height:28px;border-radius:999px;background:#3a3a3c;position:relative;flex:none;transition:background .2s}
 .toggle:after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .2s}
 .toggle.on{background:#30d158}.toggle.on:after{left:23px}
@@ -130,3 +130,16 @@ h2{margin:20px 0 8px}
 .done-btn{margin-left:auto;width:34px;height:34px;border-radius:50%;background:rgba(48,209,88,.16);color:#30d158;display:grid;place-items:center;flex:none}
 .done-btn svg{width:17px;height:17px}
 .rows.compact .row{padding:11px 16px}
+.action.arming{background:#332211}.action.arming span{color:#ffb340}
+.seg button{position:relative;overflow:hidden;min-height:52px}
+.seg button:disabled{opacity:.55}
+.seg button.loading{color:#fff;background:#1c1c1e;opacity:1}
+.seg-progress{position:absolute;inset:0 auto 0 0;background:rgba(255,159,10,.5);transition:width 1s linear}
+.seg-progress.indeterminate{width:45%;animation:seg-sweep 1.4s ease-in-out infinite}
+@keyframes seg-sweep{0%{transform:translateX(-110%)}100%{transform:translateX(240%)}}
+.seg-label{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:7px}
+.seg-label small{margin:0;color:#ffb340;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
+.spinner{width:15px;height:15px;flex:none;border-radius:50%;border:2px solid rgba(255,255,255,.25);border-top-color:#ff9f0a;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.seg button.danger .seg-progress{background:rgba(255,255,255,.28)}
+.seg button.danger .seg-label small{color:#fff}

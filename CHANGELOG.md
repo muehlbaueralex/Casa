@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.8
+
+- Home without the duplicate Casa title: content moves up,
+  header icons stay top-right.
+- Alarm screen: clean Inaktiv / Zuhause / Abwesend segment
+  replaces the lone Alarm-aus button; rejection toast unchanged.
+- Alarm transitions handled honestly: Zuhause and Inaktiv are
+  immediate, Abwesend runs the exit delay as progress in the
+  button itself (spinner, fill, countdown when the panel
+  reports a delay; indeterminate when it does not — no invented
+  seconds), Inaktiv cancels during the delay, and the headline
+  never claims "gesichert" while arming. Entry delay
+  (`pending`) and `disarming` are labelled as what they are.
+
 ## 0.2.7
 
 - Blind-test truth round, clean and quiet: the house mode only

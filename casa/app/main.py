@@ -46,6 +46,15 @@ DEFAULT_SETTINGS = {
 }
 MODES = ("home", "away", "night")
 MAX_APP_LINKS = 2  # footer rows; Home never scrolls, exceptions included
+# Ring-style exit delay in mock mode: arm_away passes through
+# `arming` (button progress), arm_home/disarm are immediate.
+MOCK_EXIT_DELAY_S = float(os.getenv("MOCK_EXIT_DELAY", "30"))
+# Last alarm target Casa itself requested. HA's `arming` state
+# does not say where it is heading (no standard next_state), so
+# the button that is loading is the one Casa tapped. Only used
+# while the panel really is in a transition state.
+_alarm_request: dict[str, Any] = {"target": None, "at": 0.0}
+_mock_alarm_gen = 0
 
 
 def load_options() -> dict[str, Any]:
@@ -136,6 +145,8 @@ def _mock_raw() -> dict:
     night = scenario == "night"
     exc = scenario == "exceptions"
     triggered = scenario == "triggered"
+    arming = scenario == "arming"
+    pending = scenario == "pending"
     return {
         "persons": [
             {"entity_id": "person.anna", "name": "Anna",
@@ -148,9 +159,15 @@ def _mock_raw() -> dict:
         "alarm": {"entity_id": "alarm_control_panel.home",
                   "name": "Ring Alarm",
                   "state": ("triggered" if triggered else
+                            "arming" if arming else
+                            "pending" if pending else
                             "armed_away" if away else
                             "armed_home" if night else "disarmed"),
-                  "code_required": False, "since": _iso(420 if away else 60)},
+                  "target": "armed_away" if arming else None,
+                  "delay": MOCK_EXIT_DELAY_S if arming or pending else None,
+                  "code_required": False,
+                  "since": _iso(0 if arming or pending else
+                                420 if away else 60)},
         "contacts": [
             {"entity_id": "binary_sensor.front_door", "name": "Eingangstür",
              "kind": "door", "open": False, "since": _iso(180)},
@@ -202,8 +219,9 @@ if MOCK and not app_state["app_links"]:
         {"path": "mock_light", "title": "Licht App", "sub": "Räume steuern"},
         {"path": "mock_heat", "title": "Heizung App", "sub": "Temperaturen"},
     ]
-if MOCK and MOCK_SCENARIO in ("away", "night"):
-    app_state["mode"] = MOCK_SCENARIO
+if MOCK and MOCK_SCENARIO in ("away", "night", "arming", "pending"):
+    app_state["mode"] = ("away" if MOCK_SCENARIO in ("arming", "pending")
+                         else MOCK_SCENARIO)
     app_state["mode_since"] = _iso(420 if MOCK_SCENARIO == "away" else 100)
 
 # ------------------------------------------------------------- HA access
@@ -223,7 +241,14 @@ TEMPLATE = """
   {% if ns.alarm is none %}
     {% set ns.alarm = {'entity_id': s.entity_id, 'name': s.name,
       'state': s.state, 'since': s.last_changed.isoformat(),
-      'code_required': s.attributes.get('code_arm_required', false)} %}
+      'code_required': s.attributes.get('code_arm_required', false),
+      'delay': s.attributes.get('delay'),
+      'target': s.attributes.get('next_state')
+        or s.attributes.get('arming_to')
+        or s.attributes.get('target_state'),
+      'delay_until': s.attributes.get('delay_until')
+        or s.attributes.get('transitionDelayEndTimestamp')
+        or s.attributes.get('transition_delay_end_timestamp')} %}
   {% endif %}
 {% endfor %}
 {% for s in states.binary_sensor %}
@@ -377,16 +402,44 @@ async def run_plan(plan: list[dict]) -> list[str]:
     return [r for r in results if r]
 
 
+async def _mock_finish_arming(gen: int) -> None:
+    await asyncio.sleep(MOCK_EXIT_DELAY_S)
+    if gen != _mock_alarm_gen or not mock_raw["alarm"]:
+        return  # disarmed/changed during the exit delay
+    if mock_raw["alarm"]["state"] == "arming":
+        mock_raw["alarm"].update(
+            state=mock_raw["alarm"].get("target") or "armed_away",
+            target=None, delay=None, since=_iso(0))
+        schedule_flush()
+
+
 def _mock_service(domain: str, service: str, data: dict) -> None:
+    global _mock_alarm_gen
     ids = data.get("entity_id", [])
     if domain == "alarm_control_panel" and mock_raw["alarm"]:
         if service != "alarm_disarm" and any(
                 c["open"] for c in mock_raw["contacts"]):
             return  # Ring-like rejection: open contact, state returns
-        mock_raw["alarm"]["state"] = {
-            "alarm_arm_away": "armed_away", "alarm_arm_home": "armed_home",
-            "alarm_disarm": "disarmed"}.get(service, mock_raw["alarm"]["state"])
-        mock_raw["alarm"]["since"] = _iso(0)
+        _mock_alarm_gen += 1
+        if service == "alarm_arm_away" and MOCK_EXIT_DELAY_S > 0:
+            # Ring exit delay: `arming` first, armed_away only
+            # after the countdown — the button shows progress.
+            mock_raw["alarm"].update(
+                state="arming", target="armed_away",
+                delay=MOCK_EXIT_DELAY_S, since=_iso(0))
+            try:
+                asyncio.get_running_loop().create_task(
+                    _mock_finish_arming(_mock_alarm_gen))
+            except RuntimeError:
+                pass
+        else:
+            # Zuhause and Inaktiv are immediate (no exit delay).
+            mock_raw["alarm"].update(
+                state={"alarm_arm_away": "armed_away",
+                       "alarm_arm_home": "armed_home",
+                       "alarm_disarm": "disarmed"}.get(
+                           service, mock_raw["alarm"]["state"]),
+                target=None, delay=None, since=_iso(0))
     elif domain == "light":
         mock_raw["lights_on"] = len(ids) if service == "turn_on" else 0
     elif domain == "switch":
@@ -508,6 +561,36 @@ def match_motion(cameras: list[dict], motions: list[dict]) -> list[dict]:
     return result
 
 
+def public_alarm(raw_alarm: dict | None) -> dict | None:
+    """Alarm for the wire: transition target + delay, honest.
+
+    HA has no standard remaining-time attribute. Integrations
+    that report `delay` (Alarmo/manual) or an end timestamp give
+    a real countdown; Ring reports only `arming`, so the UI
+    shows indeterminate button progress instead of fake seconds.
+    The target comes from panel attributes when present, else
+    from the request Casa itself just made."""
+    if not raw_alarm:
+        return None
+    alarm = dict(raw_alarm)
+    target = alarm.get("target")
+    target = {"away": "armed_away", "home": "armed_home",
+              "armed_away": "armed_away", "armed_home": "armed_home",
+              "disarmed": "disarmed"}.get(str(target or ""))
+    if not target and alarm.get("state") in ("arming", "disarming") \
+            and time.monotonic() - _alarm_request["at"] < 600:
+        target = _alarm_request["target"]
+    alarm["target"] = target if alarm.get("state") in (
+        "arming", "disarming") else None
+    delay = alarm.get("delay")
+    alarm["delay"] = float(delay) if isinstance(delay, (int, float)) \
+        and delay > 0 else None
+    if alarm.get("state") not in ("arming", "pending"):
+        alarm["delay"] = None
+        alarm["delay_until"] = None
+    return alarm
+
+
 def derive(raw: dict) -> dict:
     """Raw HA shape -> public state. Pure, unit-tested."""
     settings = app_state["settings"]
@@ -586,7 +669,7 @@ def derive(raw: dict) -> dict:
         suggestion = "arrive"
     return {
         "mode": mode, "mode_since": app_state["mode_since"],
-        "persons": persons, "alarm": raw.get("alarm"),
+        "persons": persons, "alarm": public_alarm(raw.get("alarm")),
         "contacts": raw.get("contacts", []),
         "keypad_motion": raw.get("keypad_motion", False),
         "cameras": cameras,
@@ -932,6 +1015,8 @@ async def post_action(body: ActionIn):
     rest = [c for c in plan if c["domain"] != "alarm_control_panel"]
     failures: list[str] = []
     if alarm_steps:
+        _alarm_request.update(target=EXPECTED_ALARM.get(body.action),
+                              at=time.monotonic())
         failures = await run_plan(alarm_steps)
         await store.refresh(force=True)
         expected = EXPECTED_ALARM.get(body.action)
@@ -959,8 +1044,8 @@ def alarm_reject_reason(raw: dict, requested: str) -> str | None:
     alarm = raw.get("alarm") or {}
     current = alarm.get("state")
     if not current or current == requested \
-            or current in ("arming", "pending"):
-        return None
+            or current in ("arming", "pending", "disarming"):
+        return None  # transition accepted, exit/entry delay running
     open_names = [c["name"] for c in raw.get("contacts", []) if c["open"]]
     if open_names:
         reason = f"{', '.join(open_names)} offen"
@@ -984,6 +1069,7 @@ async def post_alarm(body: AlarmIn):
     if not service:
         raise HTTPException(400, "Unbekannter Alarm-Modus")
     data = {"code": body.code} if body.code else {}
+    _alarm_request.update(target=body.mode, at=time.monotonic())
     failures = await run_plan([{"domain": "alarm_control_panel",
                                 "service": service,
                                 "entity_id": alarm["entity_id"],

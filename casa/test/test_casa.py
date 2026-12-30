@@ -270,3 +270,44 @@ def test_leave_rejected_alarm_keeps_mode():
         assert main.mock_raw["lights_on"] == lights_before
     finally:
         main.mock_raw["contacts"][1]["open"] = False
+
+
+def test_mock_arm_away_exit_delay_home_and_disarm_immediate():
+    main.mock_raw["alarm"].update(state="disarmed", target=None, delay=None)
+    main._mock_service("alarm_control_panel", "alarm_arm_away",
+                       {"entity_id": ["alarm_control_panel.home"]})
+    alarm = main.derive(main.mock_raw)["alarm"]
+    assert alarm["state"] == "arming"  # not armed_away yet
+    assert alarm["target"] == "armed_away"
+    assert alarm["delay"] == main.MOCK_EXIT_DELAY_S
+    # Inaktiv cancels the exit delay immediately.
+    main._mock_service("alarm_control_panel", "alarm_disarm",
+                       {"entity_id": ["alarm_control_panel.home"]})
+    assert main.mock_raw["alarm"]["state"] == "disarmed"
+    # Zuhause is immediate, no arming transition.
+    main._mock_service("alarm_control_panel", "alarm_arm_home",
+                       {"entity_id": ["alarm_control_panel.home"]})
+    assert main.mock_raw["alarm"]["state"] == "armed_home"
+    main._mock_service("alarm_control_panel", "alarm_disarm",
+                       {"entity_id": ["alarm_control_panel.home"]})
+
+
+def test_public_alarm_target_and_delay_attrs():
+    assert "'delay': s.attributes.get('delay')" in main.TEMPLATE
+    raw = main._mock_raw()
+    raw["alarm"].update(state="arming", target="away", delay=30)
+    alarm = main.derive(raw)["alarm"]
+    assert alarm["target"] == "armed_away"
+    assert alarm["delay"] == 30.0
+    # No reported delay (Ring): stays None, UI progress is
+    # indeterminate instead of invented seconds.
+    raw["alarm"].update(delay=None, target=None)
+    main._alarm_request.update(target="armed_away",
+                               at=main.time.monotonic())
+    alarm = main.derive(raw)["alarm"]
+    assert alarm["target"] == "armed_away"  # Casa's own request
+    assert alarm["delay"] is None
+    raw["alarm"]["state"] = "armed_away"
+    alarm = main.derive(raw)["alarm"]
+    assert alarm["target"] is None
+    assert alarm["delay"] is None
