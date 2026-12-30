@@ -1,0 +1,10 @@
+# Frontend is prebuilt into casa/app/static and committed on purpose
+*.pyc
+.DS_Store
+.env
+.pytest_cache/
+.venv/
+__pycache__/
+data/
+dist/
+node_modules/

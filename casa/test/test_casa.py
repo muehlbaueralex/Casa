@@ -1,0 +1,99 @@
+import os
+
+os.environ.setdefault("MOCK_MODE", "1")
+os.environ.setdefault("STATE_FILE", "/tmp/casa-test-state.json")
+
+from app import main
+
+
+def test_batch_plan_groups_identical():
+    plan = [{"domain": "light", "service": "turn_off",
+             "entity_id": f"light.x{i}", "data": {}} for i in range(8)]
+    batched = main.batch_plan(plan)
+    assert len(batched) == 1
+    assert len(batched[0]["entity_id"]) == 8
+
+
+def test_batch_plan_keeps_distinct():
+    plan = [
+        {"domain": "light", "service": "turn_off",
+         "entity_id": "light.a", "data": {}},
+        {"domain": "climate", "service": "set_temperature",
+         "entity_id": "climate.a", "data": {"temperature": 20.0}},
+    ]
+    assert len(main.batch_plan(plan)) == 2
+
+
+def test_derive_home_calm():
+    state = main.derive(main._mock_raw())
+    assert state["mode"] in main.MODES
+    assert len(state["persons"]) == 2
+    assert state["alarm"]["state"] in (
+        "disarmed", "armed_home", "armed_away")
+
+
+def test_presence_grace():
+    raw = main._mock_raw()
+    raw["persons"][0]["state"] = "not_home"
+    raw["persons"][0]["since"] = main._iso(5)  # sleeping phone
+    assert main.derive(raw)["persons"][0]["home"] is True
+    raw["persons"][0]["since"] = main._iso(90)
+    assert main.derive(raw)["persons"][0]["home"] is False
+
+
+def test_open_contact_exception_after_threshold():
+    raw = main._mock_raw()
+    raw["contacts"][2]["open"] = True
+    raw["contacts"][2]["since"] = main._iso(25)
+    kinds = [e["kind"] for e in main.derive(raw)["exceptions"]]
+    assert "contact" in kinds
+    raw["contacts"][2]["since"] = main._iso(5)
+    kinds = [e["kind"] for e in main.derive(raw)["exceptions"]]
+    assert "contact" not in kinds
+
+
+def test_motion_exception_and_dismiss():
+    raw = main._mock_raw()
+    raw["cameras"][0]["last_motion"] = main._iso(2)
+    exc = [e for e in main.derive(raw)["exceptions"]
+           if e["kind"] == "motion"]
+    assert exc
+    assert exc[0]["camera_id"] == "camera.front_door"
+    main.app_state["dismissed"][exc[0]["id"]] = main._iso(0)
+    try:
+        kinds = [e["kind"] for e in main.derive(raw)["exceptions"]]
+        assert "motion" not in kinds
+    finally:
+        main.app_state["dismissed"].pop(exc[0]["id"], None)
+
+
+def test_mode_helper_wins():
+    raw = main._mock_raw()
+    raw["mode_helper"] = {"entity_id": "input_select.haus_modus",
+                          "state": "Nacht", "options": ["Zuhause", "Nacht"]}
+    assert main.derive(raw)["mode"] == "night"
+
+
+def test_leave_plan_explicit_targets():
+    raw = main._mock_raw()
+    plan = main._mode_plan("leave", raw, None)
+    services = {(p["domain"], p["service"]) for p in plan}
+    assert ("alarm_control_panel", "alarm_arm_away") in services
+    assert ("light", "turn_off") in services
+    assert ("climate", "set_temperature") in services
+    temps = [p["data"]["temperature"] for p in plan
+             if p["domain"] == "climate"]
+    assert temps
+    assert all(t == 20.0 for t in temps)
+
+
+def test_ws_relevance():
+    msg = {"event": {"event_type": "state_changed",
+                     "data": {"entity_id": "person.anna"}}}
+    assert main.ws_event_relevant(msg) is True
+    msg["event"]["data"]["entity_id"] = "sensor.unrelated"
+    assert main.ws_event_relevant(msg) is False
+
+
+def test_backoff_capped():
+    assert main.backoff_delay(20, 1.0) <= 30.0

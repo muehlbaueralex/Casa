@@ -1,0 +1,124 @@
+# Casa — Design
+
+Binding UI/UX contract. Read before any change; record new
+decisions here in the same change. Casa is the minimal control
+center next to Climara (climate, radius 24) and Huely (lights,
+radius 16). Mockups approved 2026-12-30, feasibility audited
+against live HA the same day.
+
+## Idea
+
+One screen answers in two seconds: *is home okay, and are we
+home or away?* Status sentence on top, 3–4 big actions, only
+exceptions below. No tile grid, no rooms, no device list — that
+is Apple Home / the HA dashboard, explicitly not Casa. Deep
+control lives in Climara and Huely; Casa coordinates the house
+mode across alarm, lights and heating.
+
+## Screens (11)
+
+1. **Zuhause** — "Alles in Ordnung. Du bist zu Hause." Presence
+   pills, actions Verlassen (primary) / Alarm / Alles aus /
+   Nacht, calm status line, weather + waste footer.
+2. **Abwesend** — "Niemand zu Hause. Haus ist gesichert." Since
+   when, Ankommen primary, checklist fulfilled.
+3. **Nacht** — "Gute Nacht. Haus ist ruhig." Alarm Zuhause,
+   Aufstehen primary.
+4. **Ausnahmen** — "Zwei Dinge brauchen dich." Exception rows
+   (Ring motion, open window, waste tomorrow) replace the calm
+   line; Verlassen warns when a contact is open.
+5. **Alarm** — mode segment Aus/Zuhause/Abwesend, all door/window
+   contacts, keypad motion, siren + chirps toggles.
+6. **Kameras** — camera grid, last-event snapshot, BEWEGUNG
+   badge, last motion per camera.
+7. **Kamera-Detail** — live stream attempt with honest loading
+   state, snapshot, today's motion history, "In Ring öffnen".
+8. **Verlassen-Checkliste** — windows/doors/lights/heating/alarm
+   derived live; "Trotzdem verlassen" or fix first.
+9. **Ankommen** — what was done (alarm off, lights, heating
+   schedule, contacts), one "Zuhause" button.
+10. **Einstellungen** — persons, house-mode behaviour toggles,
+    which exceptions show.
+11. **Ausnahme-Detail** — snapshot + time, open camera, erledigt,
+    1 Std. stumm.
+
+## Layout and components
+
+- Dark, black background, cards `#1c1c1e`, **radius 20 px**
+  (between Huely 16 and Climara 24 — deliberate, do not align).
+  Pills/toggles/buttons-pill fully round, icon buttons 36×36
+  glass circles. No emojis; inline SVG line icons.
+- Header: top spacing 12 px, row 36 px, title 20 px/650.
+  Overview: app name left, settings gear right. Detail screens:
+  back arrow top-left, no X. Flow/settings screens: X top-right.
+  (Family convention from Climara/Huely.)
+- Status block: kicker (mode, uppercase 13 px), headline 34 px
+  with dimmed second line, sub line 16 px grey, presence pills.
+- Actions: 2×2 grid, min-height 104 px, icon circle, label
+  17 px/650, sub 13 px. Primary = white card; active = green
+  tint. Context-aware: the primary action is the next sensible
+  step (Verlassen at home, Ankommen away, Aufstehen at night).
+- Rows: grouped card, 15 px, icon circle, title + sub, state or
+  chevron right. Warn = orange tint, alert = red, ok = green.
+- Footer: two quiet facts (weather, waste), 12 px grey.
+- **No scrolling** on overview/detail at 390×844; whitespace is
+  intentional — nothing to do means nothing to show. Weather and
+  waste live in the footer, not as cards.
+- German UI, no i18n. Numbers German format (22,0°).
+
+## Semantics
+
+- **House mode** Zuhause/Abwesend/Nacht is set manually by tap,
+  stored in an HA `input_select` helper when one exists (shared
+  truth for automations), else app state in `/data`. Mode
+  actions coordinate: Verlassen = alarm arm_away + lights off +
+  heating away 20 °C; Nacht = arm_home + lights off; Ankommen /
+  Aufstehen = disarm (+ lights/heating schedule per settings).
+  Each step is an explicit target state, batched and parallel,
+  partial failures reported honestly in a toast.
+- **Presence** comes from `person.*` (WiFi/router trackers).
+  Sleeping phones drop off WiFi, so presence is a hint with a
+  grace period, never the mode. If someone arrives while mode is
+  Abwesend, Casa suggests "Ankommen?" — it never switches alone.
+- **Alarm** is the first `alarm_control_panel.*`; arm home/away/
+  disarm without code when HA requires none. If a code is
+  required, Casa asks instead of failing silently.
+- **Contacts** are `binary_sensor` door/window; open longer than
+  the settings threshold becomes an exception.
+- **Cameras** are `camera.*`; grid shows the last-event snapshot
+  via backend proxy with its time. Detail tries the HA live
+  stream with an honest loading state; talk is impossible via
+  Ring/HA, so the action is "In Ring öffnen".
+- **Motion** uses Ring motion *events* (binary sensors can be
+  unavailable); classification (person/vehicle) does not reach
+  HA, so badges say BEWEGUNG, never PERSON.
+- **Exceptions** derive from state: recent motion (not snoozed/
+  dismissed), open contacts, waste tomorrow, unavailable alarm.
+  Dismiss/snooze is app state; nothing is invented — unknown
+  stays "Status unbekannt", unavailable is dimmed and disabled
+  with an honest hint (Huely rule).
+- **Settings** toggles persist in `/data/casa-state.json`:
+  mode behaviour (Verlassen/Nacht/Ankommen steps) and which
+  exception kinds show. Tracker assignment stays HA UI.
+
+## Performance
+
+See AGENTS.md — binding. Optimistic same-frame taps, 600 ms
+guard, SSE push with 5 s/60 s polling fallback, batched parallel
+service calls, one pooled HTTP client, singleflight state,
+gzip/ETag/immutable, sessionStorage instant start, bundle
+< 100 kB gzip, `scripts/perf_check.py` before UI/API pushes.
+Camera snapshots are the one heavy payload: proxied, cached
+briefly, never part of the state JSON.
+
+## Known limitations
+
+- Ring two-way audio and Smart-Alert classification stay in the
+  Ring app (HA exposes neither).
+- Camera snapshots are last-event images, not fresh frames;
+  live stream has cloud latency and can time out.
+- Presence via WiFi lags and sleeps; grace + manual mode is the
+  clean answer, not GPS (unreliable for this household).
+- As an add-on panel Casa cannot be HA's default dashboard
+  (only dashboards can); a fullscreen dashboard wrapper or a
+  custom panel would be needed — undecided, not faked.
