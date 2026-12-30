@@ -78,3 +78,7 @@ footer{margin-top:auto;padding-top:14px;display:flex;justify-content:space-betwe
 .suggest b{font-size:15px}.suggest span{color:#7ee2a0;font-size:13px;display:block}
 .scroll{overflow-y:auto;min-height:0}
 .exc-scroll{overflow-y:auto;min-height:0}
+.snap img,.hero img{opacity:0;transition:opacity .25s}
+.snap img.on,.hero img.on{opacity:1}
+.snap-loading{position:absolute;bottom:8px;left:0;right:0;text-align:center;font-size:11px;color:rgba(255,255,255,.65);z-index:1}
+.hero .snap-loading{bottom:34px;font-size:13px}

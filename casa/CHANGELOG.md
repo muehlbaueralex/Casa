@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2
+
+- Back navigation is a stack: camera detail returns to the
+  camera overview (or the exception it was opened from), never
+  blindly home. All back paths audited.
+- Camera snapshots paint faster: idle preload on the overview,
+  browser cache (URL versioned by last motion), 60 s backend
+  cache with singleflight, honest loading placeholder with fade-in.
+
 ## 0.1.1
 
 - Status consistency: an open contact is named everywhere with

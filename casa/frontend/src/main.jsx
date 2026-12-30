@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { agoLabel, alarmLabel, alarmRejectToast, checklist, contactKind,
          fmtTemp, headline, lightsAction, openContacts, openLabel,
-         pollInterval, subline, timeLabel } from "./logic.js";
+         navBack, navCurrent, navPush, pollInterval, subline, timeLabel } from "./logic.js";
 
 const I = {
   home: <><path d="M3 11 12 3l9 8" /><path d="M5 10v10h14V10" /></>,
@@ -133,16 +133,16 @@ const Row = ({ icon, title, sub, right, cls = "", onClick }) => {
 const Toggle = ({ on }) => <div className={`toggle ${on ? "on" : ""}`} />;
 const State = ({ children, cls = "" }) =>
   <div className={`state ${cls}`}>{children}</div>;
-const NavBack = ({ title, go }) => (
+const NavBack = ({ title, back }) => (
   <div className="nav">
-    <button className="circle" onClick={() => go("home")} aria-label="Zurück">
+    <button className="circle" onClick={back} aria-label="Zurück">
       <Icon n="back" /></button>
     <div className="title">{title}</div>
   </div>
 );
-const NavX = ({ title, go }) => (
+const NavX = ({ title, home }) => (
   <div className="nav"><div className="title">{title}</div><div className="sp" />
-    <button className="circle" onClick={() => go("home")} aria-label="Schließen">
+    <button className="circle" onClick={home} aria-label="Schließen">
       <Icon n="x" /></button>
   </div>
 );
@@ -156,7 +156,37 @@ const Persons = ({ persons }) => (
   </div>
 );
 
+const snapshotUrl = (cam) => api(
+  `api/camera/${cam.entity_id}/snapshot?v=${encodeURIComponent(cam.last_motion || "")}`);
+// Honest placeholder until the image paints, then fade in. The
+// version query (last motion) lets browser + backend cache safely:
+// a new motion busts the cache, repeats are instant.
+function Snapshot({ cam }) {
+  const [loaded, setLoaded] = useState(false);
+  if (!cam?.entity_id) return null;
+  return (<>
+    {!loaded && <span className="snap-loading">Snapshot wird geladen</span>}
+    <img src={snapshotUrl(cam)} alt="" loading="eager" decoding="async"
+      className={loaded ? "on" : ""} onLoad={() => setLoaded(true)} />
+  </>);
+}
+// Warm the browser cache while the overview is idle, so opening
+// Kameras paints from cache instead of six Ring round-trips.
+function useSnapshotPreload(cameras) {
+  const key = (cameras || []).map((c) => c.entity_id + c.last_motion).join();
+  useEffect(() => {
+    const run = () => (cameras || []).forEach((cam) => {
+      const img = new Image(); img.src = snapshotUrl(cam);
+    });
+    const id = window.requestIdleCallback
+      ? requestIdleCallback(run, { timeout: 2000 }) : setTimeout(run, 600);
+    return () => (window.cancelIdleCallback
+      ? cancelIdleCallback(id) : clearTimeout(id));
+  }, [key]); // eslint-disable-line
+}
+
 function Overview({ state, go, act, toast }) {
+  useSnapshotPreload(state.cameras);
   const [h1, h2] = headline(state);
   const open = openContacts(state);
   const lights = lightsAction(state);
@@ -239,7 +269,7 @@ function Overview({ state, go, act, toast }) {
   );
 }
 
-function Alarm({ state, go, post, toast, showToast }) {
+function Alarm({ state, back, post, toast, showToast }) {
   const alarm = state.alarm;
   const setMode = async (mode) => {
     const data = await post("api/alarm", { mode }, (s) => ({
@@ -251,7 +281,7 @@ function Alarm({ state, go, post, toast, showToast }) {
   };
   return (
     <>
-      <NavBack title="Alarm" go={go} />
+      <NavBack title="Alarm" back={back} />
       <div className="big">{alarmLabel(alarm?.state).split(" · ")[0]}
         <span className="dim"> · {
           { home: "Zuhause", away: "Abwesend", night: "Nacht" }[state.mode]}</span></div>
@@ -299,10 +329,10 @@ function Alarm({ state, go, post, toast, showToast }) {
   );
 }
 
-function Cameras({ state, go }) {
+function Cameras({ state, go, back }) {
   return (
     <>
-      <NavBack title="Kameras" go={go} />
+      <NavBack title="Kameras" back={back} />
       <div className="sub" style={{ marginTop: 16 }}>
         {state.cameras.length} Kameras · Alle verbunden</div>
       <div className="cams">
@@ -314,7 +344,7 @@ function Cameras({ state, go }) {
               onClick={() => go("camera", cam)}>
               <div className="snap">
                 {recent && <div className="badge">BEWEGUNG</div>}
-                <img src={api(`api/camera/${cam.entity_id}/snapshot`)} alt="" />
+                <Snapshot cam={cam} />
                 <Icon n="cam" />
               </div>
               <div className="meta"><b>{cam.name}</b>
@@ -332,14 +362,14 @@ function Cameras({ state, go }) {
   );
 }
 
-function CameraDetail({ state, cam, go }) {
+function CameraDetail({ state, cam, go, back }) {
   const current = state.cameras.find((c) => c.entity_id === cam.entity_id) || cam;
   return (
     <>
-      <NavBack title={current.name} go={go} />
+      <NavBack title={current.name} back={back} />
       <div className="hero">
         <div className="live"><i />SNAPSHOT</div>
-        <img src={api(`api/camera/${current.entity_id}/snapshot`)} alt="" />
+        <Snapshot cam={current} />
         <Icon n="cam" />
         <div className="when">{timeLabel(current.last_motion)}</div>
       </div>
@@ -362,12 +392,12 @@ function CameraDetail({ state, cam, go }) {
   );
 }
 
-function Leave({ state, go, act }) {
+function Leave({ state, go, home, act }) {
   const open = openContacts(state);
   const openNames = open.map((c) => c.name).join(", ");
   return (
     <>
-      <NavX title="Verlassen" go={go} />
+      <NavX title="Verlassen" home={home} />
       <div className="big">{open.length ? "Fast bereit." : "Bereit."}<br />
         <span className="dim">{open.length
           ? `${openNames} ist offen.` : "Alles geprüft."}</span></div>
@@ -381,7 +411,7 @@ function Leave({ state, go, act }) {
       <button className="btn" onClick={() => act("leave", "home")}>
         {open.length ? "Trotzdem verlassen" : "Verlassen"}</button>
       {open.length > 0 && (
-        <button className="btn ghost" onClick={() => go("home")}>
+        <button className="btn ghost" onClick={home}>
           {openNames} erst schließen</button>
       )}
       <footer><span>{state.persons.filter((p) => p.home).length} zu Hause</span>
@@ -390,10 +420,10 @@ function Leave({ state, go, act }) {
   );
 }
 
-function Arrive({ state, go, act }) {
+function Arrive({ state, home, act }) {
   return (
     <>
-      <NavX title="Ankommen" go={go} />
+      <NavX title="Ankommen" home={home} />
       <div className="big">Willkommen zurück.<br />
         <span className="dim">Haus ist bereit.</span></div>
       <Persons persons={state.persons} />
@@ -417,7 +447,7 @@ function Arrive({ state, go, act }) {
   );
 }
 
-function Settings({ state, go, post }) {
+function Settings({ state, home, post }) {
   const s = state.settings;
   const toggle = (key) => post("api/settings",
     { settings: { [key]: !s[key] } },
@@ -434,7 +464,7 @@ function Settings({ state, go, post }) {
   ];
   return (
     <>
-      <NavX title="Einstellungen" go={go} />
+      <NavX title="Einstellungen" home={home} />
       <div className="scroll">
         <h2 style={{ marginTop: 18 }}>Personen</h2>
         <div className="rows">
@@ -459,24 +489,24 @@ function Settings({ state, go, post }) {
           ))}
         </div>
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.1.1</span></footer>
+      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.1.2</span></footer>
     </>
   );
 }
 
-function ExceptionDetail({ exc, go, post }) {
+function ExceptionDetail({ exc, go, home, back, post }) {
   const done = async (snooze) => {
     await post("api/exception", { id: exc.id, snooze },
       (s) => ({ ...s, exceptions: s.exceptions.filter((e) => e.id !== exc.id) }));
-    go("home");
+    home();
   };
   return (
     <>
-      <NavBack title="Ausnahme" go={go} />
+      <NavBack title="Ausnahme" back={back} />
       <div className="hero">
         <div className="badge">BEWEGUNG</div>
         {exc.camera_id && (
-          <img src={api(`api/camera/${exc.camera_id}/snapshot`)} alt="" />)}
+          <Snapshot cam={{ entity_id: exc.camera_id, last_motion: exc.at }} />)}
         <Icon n="cam" />
         <div className="when">{exc.at ? timeLabel(exc.at) : ""}</div>
       </div>
@@ -501,11 +531,17 @@ function ExceptionDetail({ exc, go, post }) {
 
 function App() {
   const { state, post } = useCasaState();
-  const [screen, setScreen] = useState(
-    () => location.hash.replace("#", "") || "home");
-  const [param, setParam] = useState(null);
+  const [stack, setStack] = useState(() => {
+    const initial = location.hash.replace("#", "");
+    return initial && initial !== "home"
+      ? [{ screen: initial, param: null }] : [];
+  });
+  const { screen, param } = navCurrent(stack);
   const [toastText, setToastText] = useState("");
-  const go = (next, value = null) => { setScreen(next); setParam(value); };
+  const go = (next, value = null) =>
+    setStack((st) => navPush(st, next, value));
+  const back = () => setStack((st) => navBack(st));
+  const home = () => setStack([]);
   const toast = toastText ? <div className="toast">{toastText}</div> : null;
   const showToast = (text) => {
     setToastText(text);
@@ -524,7 +560,7 @@ function App() {
   };
 
   if (!state) return <div className="app" />;
-  const props = { state, go, post, act, toast, showToast };
+  const props = { state, go, back, home, post, act, toast, showToast };
   return (
     <div className="app">
       {screen === "alarm" ? <Alarm {...props} />

@@ -122,3 +122,12 @@ export function checklist(state) {
       state: "Auto", cls: "ok" },
   ];
 }
+
+// Navigation is a stack: back returns to the previous screen
+// (camera detail -> camera overview, or -> exception when opened
+// from there), never blindly home. X/home resets the stack.
+export const navPush = (stack, screen, param = null) =>
+  screen === "home" ? [] : [...stack, { screen, param }];
+export const navBack = (stack) => stack.slice(0, -1);
+export const navCurrent = (stack) =>
+  stack.length ? stack[stack.length - 1] : { screen: "home", param: null };

@@ -67,3 +67,22 @@ test("alarm rejection toast names reason", () => {
   assert.equal(alarmRejectToast(
     { alarm: { state: "armed_away" }, contacts: [] }, "armed_away"), "");
 });
+
+import { navBack, navCurrent, navPush } from "../src/logic.js";
+
+test("back stack: camera detail returns to overview, not home", () => {
+  let stack = navPush([], "cameras");
+  stack = navPush(stack, "camera", { entity_id: "camera.x" });
+  assert.equal(navCurrent(stack).screen, "camera");
+  stack = navBack(stack);
+  assert.equal(navCurrent(stack).screen, "cameras");
+  stack = navBack(stack);
+  assert.equal(navCurrent(stack).screen, "home");
+});
+
+test("back stack: exception -> camera -> exception, home resets", () => {
+  let stack = navPush([], "exception", { id: "motion-1" });
+  stack = navPush(stack, "camera", { entity_id: "camera.x" });
+  assert.equal(navCurrent(navBack(stack)).screen, "exception");
+  assert.deepEqual(navPush(stack, "home"), []);
+});

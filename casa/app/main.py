@@ -856,13 +856,22 @@ async def post_exception(body: ExceptionIn):
 
 
 _snapshot_cache: dict[str, tuple[float, bytes, str]] = {}
+_snapshot_locks: dict[str, asyncio.Lock] = {}
+SNAPSHOT_TTL = 60.0  # last-event image; frontend versions by motion time
 
 
 @app.get("/api/camera/{entity_id}/snapshot")
 async def camera_snapshot(entity_id: str):
-    """Proxy the last-event snapshot; tokens never reach the frontend."""
+    """Proxy the last-event snapshot; tokens never reach the frontend.
+
+    Cached 60 s in the backend (singleflight per camera, so six
+    parallel grid tiles share one HA/Ring round-trip each) and
+    cacheable by the browser: the frontend versions the URL by
+    last-motion time, so a new motion busts both caches.
+    """
     if not entity_id.startswith("camera."):
         raise HTTPException(400, "Keine Kamera")
+    headers = {"Cache-Control": "private, max-age=300"}
     if MOCK:
         svg = (b"<svg xmlns='http://www.w3.org/2000/svg' width='640' "
                b"height='360'><defs><linearGradient id='g' x1='0' y1='0' "
@@ -870,24 +879,30 @@ async def camera_snapshot(entity_id: str):
                b"<stop offset='1' stop-color='#141a16'/></linearGradient>"
                b"</defs><rect width='640' height='360' fill='url(#g)'/>"
                b"</svg>")
-        return Response(svg, media_type="image/svg+xml",
-                        headers={"Cache-Control": "no-cache"})
+        return Response(svg, media_type="image/svg+xml", headers=headers)
     cached = _snapshot_cache.get(entity_id)
-    if cached and time.monotonic() - cached[0] < 10:
-        return Response(cached[1], media_type=cached[2],
-                        headers={"Cache-Control": "no-cache"})
+    if cached and time.monotonic() - cached[0] < SNAPSHOT_TTL:
+        return Response(cached[1], media_type=cached[2], headers=headers)
     if not TOKEN:
         raise HTTPException(503, "SUPERVISOR_TOKEN missing")
-    try:
-        response = await _http().get(
-            f"{HA_API}/camera_proxy/{entity_id}")
-        response.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, f"Snapshot nicht verfügbar: {exc}") from exc
-    media = response.headers.get("content-type", "image/jpeg")
-    _snapshot_cache[entity_id] = (time.monotonic(), response.content, media)
-    return Response(response.content, media_type=media,
-                    headers={"Cache-Control": "no-cache"})
+    lock = _snapshot_locks.setdefault(entity_id, asyncio.Lock())
+    async with lock:  # singleflight: waiters reuse the fresh cache
+        cached = _snapshot_cache.get(entity_id)
+        if cached and time.monotonic() - cached[0] < SNAPSHOT_TTL:
+            return Response(cached[1], media_type=cached[2],
+                            headers=headers)
+        try:
+            response = await _http().get(
+                f"{HA_API}/camera_proxy/{entity_id}")
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                502, f"Snapshot nicht verfügbar: {exc}") from exc
+        media = response.headers.get("content-type", "image/jpeg")
+        _snapshot_cache[entity_id] = (
+            time.monotonic(), response.content, media)
+        return Response(response.content, media_type=media,
+                        headers=headers)
 
 
 # ---------------------------------------------------------------- static

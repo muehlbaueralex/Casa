@@ -51,6 +51,9 @@ mode across alarm, lights and heating.
 - Header: top spacing 12 px, row 36 px, title 20 px/650.
   Overview: app name left, settings gear right. Detail screens:
   back arrow top-left, no X. Flow/settings screens: X top-right.
+  Back is a navigation stack — it returns to the previous screen
+  (camera detail → camera overview, or → exception when opened
+  from there), never blindly home; X resets to the overview (0.1.2).
   (Family convention from Climara/Huely.)
 - Status block: kicker (mode, uppercase 13 px), headline 34 px
   with dimmed second line, sub line 16 px grey, presence pills.
@@ -119,8 +122,11 @@ guard, SSE push with 5 s/60 s polling fallback, batched parallel
 service calls, one pooled HTTP client, singleflight state,
 gzip/ETag/immutable, sessionStorage instant start, bundle
 < 100 kB gzip, `scripts/perf_check.py` before UI/API pushes.
-Camera snapshots are the one heavy payload: proxied, cached
-briefly, never part of the state JSON.
+Camera snapshots are the one heavy payload: proxied, never part
+of the state JSON. They preload while the overview is idle,
+are browser-cached via a last-motion-versioned URL, backend-
+cached 60 s with singleflight, and show an honest loading
+placeholder until they fade in (0.1.2).
 
 ## Known limitations
 
