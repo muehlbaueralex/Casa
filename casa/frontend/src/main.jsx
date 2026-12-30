@@ -158,6 +158,7 @@ const Persons = ({ persons }) => (
   </div>
 );
 
+const camName=(n="")=>n.replace(/\s*Live-Ansicht$/,"").replace(/^Kamera\s+/,"");
 const snapshotUrl = (cam) => api(
   `api/camera/${cam.entity_id}/snapshot?v=${encodeURIComponent(cam.last_motion || "")}`);
 // Honest placeholder until the image paints, then fade in. The
@@ -192,8 +193,9 @@ function useSnapshotPreload(cameras) {
 // On demand only — the session closes when this screen unmounts or
 // hides. Snapshot stays as poster; failure falls back honestly to
 // snapshot + "In Ring öffnen", never an endless spinner.
-function LiveView({ cam, mock, attempt }) {
-  const [status, setStatus] = useState("connecting");
+function LiveView({ cam, mock, attempt, onStatus }) {
+  const [status, setStatusState] = useState("connecting");
+  const setStatus=(v)=>{setStatusState(v); onStatus?.(v);};
   const videoRef = useRef(null);
 
   useEffect(() => {
@@ -295,15 +297,15 @@ function Overview({ state, go, act, toast }) {
   const lightsBtn = ["bulb", lights.title, lights.sub, "",
     () => act(lights.action)];
   const actions = state.mode === "away" ? [
-    ["home", "Ankommen", "Alarm aus, Licht an", "primary", () => go("arrive")],
+    ["home", "Ankommen", "Alarm aus, Licht an", "primary", () => act("arrive")],
     ["shield", "Alarm", alarmLabel(state.alarm?.state), "active", () => go("alarm")],
-    ["cam", "Kameras", `${state.cameras.length} Kameras`, "", () => go("cameras")],
+    ["moon", "Nacht", "Alarm Zuhause", "", () => act("night")],
     lightsBtn,
   ] : state.mode === "night" ? [
-    ["moon", "Nacht", `Aktiv seit ${timeLabel(state.mode_since)}`, "active", () => {}],
+    ["home", "Aufstehen", "Alarm aus, Heizung an", "primary", () => act("wake")],
     ["shield", "Alarm", alarmLabel(state.alarm?.state), "active", () => go("alarm")],
     lightsBtn,
-    ["home", "Aufstehen", "Alarm aus, Heizung an", "primary", () => act("wake")],
+    ["leave", "Verlassen", "Alarm scharf, alles aus", "", () => go("leave")],
   ] : [
     ["leave", "Verlassen", open.length
         ? `Erst ${open.map((c) => c.name).join(", ")} schließen`
@@ -333,7 +335,7 @@ function Overview({ state, go, act, toast }) {
         {subline(state) && <div className="sub">{subline(state)}</div>}
         <Persons persons={state.persons} />
         {state.suggestion === "arrive" && (
-          <button className="suggest" onClick={() => go("arrive")}>
+          <button className="suggest" onClick={() => act("arrive")}>
             <div><b>Ankommen?</b><span>Jemand ist zu Hause, Modus ist Abwesend</span></div>
           </button>
         )}
@@ -361,7 +363,7 @@ function Overview({ state, go, act, toast }) {
             <Row icon={worst ? excIcon(worst) : "door"} title={title} sub={sub}
               cls={summary?.severity === "needs" || open.length ? "warn" : ""}
               right={<div className="chev">›</div>}
-              onClick={() => summary ? setSheet(true) : go("leave")} />
+              onClick={() => summary ? (summary.count>1 ? setSheet(true) : go(worst.camera_id?"camera":"exception", worst.camera_id?{entity_id:worst.camera_id,name:worst.title}:worst)) : go("leave")} />
           </div>
           {sheet && summary && (
             <div className="sheet-backdrop" onClick={() => setSheet(false)}>
@@ -379,7 +381,7 @@ function Overview({ state, go, act, toast }) {
                           cls={e.severity === "needs" ? "warn" : ""}
                           sub={`${e.sub}${e.at ? ` · ${agoLabel(e.at)}` : ""}`}
                           right={<div className="chev">›</div>}
-                          onClick={() => { setSheet(false); go("exception", e); }} />
+                          onClick={() => { setSheet(false); go(e.camera_id?"camera":"exception", e.camera_id?{entity_id:e.camera_id,name:e.title}:e); }} />
                       ))}
                     </div>
                   </div>))}
@@ -413,13 +415,7 @@ function Alarm({ state, back, post, toast, showToast }) {
         <span className="dim"> · {
           { home: "Zuhause", away: "Abwesend", night: "Nacht" }[state.mode]}</span></div>
       <div className="sub">{alarm ? `${alarm.name} · Verbunden` : "Kein Alarm gefunden"}</div>
-      <div className="seg">
-        {[["disarmed", "Aus", "Jetzt"], ["armed_home", "Zuhause", "Nachts"],
-          ["armed_away", "Abwesend", "Unterwegs"]].map(([mode, label, sub]) => (
-          <button key={mode} className={alarm?.state === mode ? "on" : ""}
-            onClick={() => setMode(mode)}>{label}<small>{sub}</small></button>
-        ))}
-      </div>
+      <div className="note">Alarm-Modus wird auf Home über Verlassen, Nacht und Ankommen gesetzt.</div>
       <h2>Sensoren</h2>
       <div className="rows">
         {state.contacts.map((c) => (
@@ -474,7 +470,7 @@ function Cameras({ state, go, back }) {
                 <Snapshot cam={cam} />
                 <Icon n="cam" />
               </div>
-              <div className="meta"><b>{cam.name}</b>
+              <div className="meta"><b>{camName(cam.name)}</b>
                 <small>{cam.available
                   ? motionLabel(cam)
                   : "Nicht verfügbar"}</small></div>
@@ -491,14 +487,14 @@ function Cameras({ state, go, back }) {
 
 function CameraDetail({ state, cam, go, back }) {
   const current = state.cameras.find((c) => c.entity_id === cam.entity_id)
-    || { ...cam, name: cam.name || "Kamera" };
-  const [attempt, setAttempt] = useState(0);
+    || { ...cam, name: camName(cam.name) || "Kamera" };
+  const [attempt, setAttempt] = useState(0); const [liveStatus,setLiveStatus]=useState("connecting");
   return (
     <>
-      <NavBack title={current.name} back={back} />
+      <NavBack title={camName(current.name)} back={back} />
       <div className="hero">
         <Snapshot cam={current} />
-        <LiveView cam={current} mock={state.mock} attempt={attempt} />
+        <LiveView cam={current} mock={state.mock} attempt={attempt} onStatus={setLiveStatus} />
         <div className="when">{current.last_motion
           ? `Letztes Ereignis ${timeLabel(current.last_motion)}`
           : "Letztes Ereignis unbekannt"}</div>
@@ -506,8 +502,9 @@ function CameraDetail({ state, cam, go, back }) {
       <div className="btnrow">
         <a className="btn ghost" href="https://ring.com" target="_blank"
           rel="noreferrer" style={{ textDecoration: "none" }}>In Ring öffnen</a>
-        <button className="btn ghost"
-          onClick={() => setAttempt((a) => a + 1)}>Live erneut</button>
+        {liveStatus === "failed" && (
+        <button className="btn ghost small"
+          onClick={() => setAttempt((a) => a + 1)}>Live erneut</button>)}
       </div>
       <h2>Verlauf</h2>
       <div className="rows">
@@ -599,15 +596,7 @@ function Settings({ state, home, post }) {
     <>
       <NavX title="Einstellungen" home={home} />
       <div className="scroll">
-        <h2 style={{ marginTop: 18 }}>Personen</h2>
-        <div className="rows">
-          {state.persons.map((p) => (
-            <Row key={p.id} icon="person" title={p.name}
-              sub={p.home ? "Zuhause" : "Unterwegs"}
-              right={<State cls="ok">Aktiv</State>} />
-          ))}
-        </div>
-        <h2>Haus-Modus</h2>
+        <h2 style={{ marginTop: 18 }}>Haus-Modus</h2>
         <div className="rows">
           {rows.map(([icon, title, sub, key]) => (
             <Row key={key} icon={icon} title={title} sub={sub}
@@ -622,7 +611,7 @@ function Settings({ state, home, post }) {
           ))}
         </div>
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.2</span></footer>
+      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.3</span></footer>
     </>
   );
 }
@@ -704,7 +693,6 @@ function App() {
         : screen === "cameras" ? <Cameras {...props} />
         : screen === "camera" && param ? <CameraDetail {...props} cam={param} />
         : screen === "leave" ? <Leave {...props} />
-        : screen === "arrive" ? <Arrive {...props} />
         : screen === "settings" ? <Settings {...props} />
         : screen === "exception" && param
           ? <ExceptionDetail {...props} exc={param} />

@@ -15,7 +15,7 @@ is Apple Home / the HA dashboard, explicitly not Casa. Deep
 control lives in Climara and Huely; Casa coordinates the house
 mode across alarm, lights and heating.
 
-## Screens (11)
+## Screens (optimized 0.2.3)
 
 1. **Zuhause** — "Alles in Ordnung. Du bist zu Hause." Presence
    pills, actions Verlassen (primary) / Alarm / Alles aus /
@@ -179,3 +179,5 @@ placeholder until they fade in (0.1.2).
 - As an add-on panel Casa cannot be HA's default dashboard
   (only dashboards can); a fullscreen dashboard wrapper or a
   custom panel would be needed — undecided, not faked.
+
+- 0.2.3: Ankommen one tap, exception direct detail/camera, Aufstehen primary at night, cameras header only, settings without persons, alarm mode Home only, camera labels without Live-Ansicht, Live erneut only on failure.

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.3
+
+- Optimized screen logic: Ankommen is one tap (no confirmation
+  screen), exceptions open their detail/camera directly, Nacht
+  mode leads with Aufstehen as primary (no dead Nacht card),
+  cameras only via the header icon, settings no longer lists
+  persons, alarm mode is set on Home only (alarm screen shows
+  sensors/signal).
+- Camera labels strip the redundant "Live-Ansicht"/"Kamera"
+  prefix; "Live erneut" only appears small on failure.
+
 ## 0.2.2
 
 - Exceptions have severity: "Braucht dich" (open contact over
