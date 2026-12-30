@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0
+
+- Live view in the camera detail: native HA/Ring WebRTC, signaling
+  relayed by the backend (supervisor token never reaches the
+  frontend), media peer-to-peer. On demand only — the session
+  closes when leaving the screen. Snapshot stays as poster;
+  failure falls back honestly to snapshot + "In Ring öffnen"
+  with a retry, never an endless spinner.
+- Snapshot/motion time now comes from Ring motion events, not the
+  camera entity's idle state. Cameras without a motion event
+  honestly show "Bewegung unbekannt".
+
 ## 0.1.2
 
 - Back navigation is a stack: camera detail returns to the

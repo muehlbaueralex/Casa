@@ -97,10 +97,12 @@ Everything below was measured or decided in Climara/Huely
 - **Exceptions only.** Nothing shows when everything is fine.
   Ring motion, open contacts, waste tomorrow appear as single
   lines; tapping goes deep. Whitespace is intentional.
-- **Honest capabilities.** Ring via HA has no two-way audio and
-  no person classification: the button is "In Ring öffnen", the
-  badge is BEWEGUNG, never PERSON. Snapshots are last-event
-  images, labelled with their time, never sold as live.
+- **Honest capabilities.** Ring person classification does not
+  reach HA: the badge is BEWEGUNG, never PERSON. Snapshots are
+  last-event images with the motion-event time (unknown stays
+  unknown), never sold as live. Live view is native HA/Ring
+  WebRTC with backend-relayed signaling, on demand only, honest
+  fallback; talk is step two (HA 2026.12 Labs preview).
 - **Corner radius 20 px** for cards/buttons — between Huely 16
   and Climara 24, decided in the mockups. Do not "align" it.
   Pills/toggles/toast fully round, icon buttons circles.

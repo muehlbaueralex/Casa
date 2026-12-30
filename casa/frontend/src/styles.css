@@ -82,3 +82,9 @@ footer{margin-top:auto;padding-top:14px;display:flex;justify-content:space-betwe
 .snap img.on,.hero img.on{opacity:1}
 .snap-loading{position:absolute;bottom:8px;left:0;right:0;text-align:center;font-size:11px;color:rgba(255,255,255,.65);z-index:1}
 .hero .snap-loading{bottom:34px;font-size:13px}
+.hero video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .25s}
+.hero video.on{opacity:1}
+.live.connecting i{background:#ff9f0a}
+.live.failed i{background:#8e8e93}
+.live-sim{position:absolute;inset:0;background:linear-gradient(160deg,#2e4a3a,#16241c 55%,#0d1511);animation:livepan 6s ease-in-out infinite alternate}
+@keyframes livepan{from{transform:scale(1)}to{transform:scale(1.08)}}

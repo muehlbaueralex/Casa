@@ -31,8 +31,9 @@ mode across alarm, lights and heating.
    contacts, keypad motion, siren + chirps toggles.
 6. **Kameras** — camera grid, last-event snapshot, BEWEGUNG
    badge, last motion per camera.
-7. **Kamera-Detail** — live stream attempt with honest loading
-   state, snapshot, today's motion history, "In Ring öffnen".
+7. **Kamera-Detail** — live view (WebRTC) over the snapshot
+   poster, honest connecting/failed states with retry, motion
+   history, "In Ring öffnen".
 8. **Verlassen-Checkliste** — windows/doors/lights/heating/alarm
    derived live; "Trotzdem verlassen" or fix first.
 9. **Ankommen** — what was done (alarm off, lights, heating
@@ -100,9 +101,17 @@ mode across alarm, lights and heating.
   reason — open contact by name, code required, or check Ring —
   instead of the segment quietly springing back (0.1.1).
 - **Cameras** are `camera.*`; grid shows the last-event snapshot
-  via backend proxy with its time. Detail tries the HA live
-  stream with an honest loading state; talk is impossible via
-  Ring/HA, so the action is "In Ring öffnen".
+  via backend proxy. Motion/snapshot time comes from Ring motion
+  *events* matched by name, never from the camera entity's idle
+  `last_changed`; no event means "Bewegung unbekannt" (0.2.0).
+  Detail opens native HA/Ring WebRTC live view: signaling relayed
+  by the backend with the supervisor token, media peer-to-peer,
+  snapshot as poster, honest connecting state, failure falls back
+  to snapshot + "In Ring öffnen" + retry (20 s cap, no endless
+  spinner). Live is on demand only and closes on leaving/hiding
+  the screen — a permanent Ring stream blocks motion events and
+  drains battery cameras. Talk is step two (HA 2026.12 Labs
+  two-way-audio preview), not faked until then.
 - **Motion** uses Ring motion *events* (binary sensors can be
   unavailable); classification (person/vehicle) does not reach
   HA, so badges say BEWEGUNG, never PERSON.
@@ -130,10 +139,14 @@ placeholder until they fade in (0.1.2).
 
 ## Known limitations
 
-- Ring two-way audio and Smart-Alert classification stay in the
-  Ring app (HA exposes neither).
+- Ring Smart-Alert classification stays in the Ring app (HA does
+  not expose it). Two-way audio exists since HA 2026.12 as a Labs
+  preview; Casa talk is step two after live view proves itself
+  on device (WKWebView/Ingress RTC is the open verification).
 - Camera snapshots are last-event images, not fresh frames;
-  live stream has cloud latency and can time out.
+  live view has Ring-cloud negotiation latency (seconds to first
+  frame) and can fail remotely without TURN — then snapshot +
+  "In Ring öffnen" is the honest fallback.
 - Presence via WiFi lags and sleeps; grace + manual mode is the
   clean answer, not GPS (unreliable for this household).
 - As an add-on panel Casa cannot be HA's default dashboard

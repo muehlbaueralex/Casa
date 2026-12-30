@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { agoLabel, alarmLabel, alarmRejectToast, checklist, contactKind,
-         fmtTemp, headline, lightsAction, openContacts, openLabel,
+         fmtTemp, headline, lightsAction, livePill, motionLabel,
+         openContacts, openLabel,
          navBack, navCurrent, navPush, pollInterval, subline, timeLabel } from "./logic.js";
 
 const I = {
@@ -185,6 +186,105 @@ function useSnapshotPreload(cameras) {
   }, [key]); // eslint-disable-line
 }
 
+// Live view: native HA/Ring WebRTC, signaling relayed by the Casa
+// backend (supervisor token stays there), media peer-to-peer.
+// On demand only — the session closes when this screen unmounts or
+// hides. Snapshot stays as poster; failure falls back honestly to
+// snapshot + "In Ring öffnen", never an endless spinner.
+function LiveView({ cam, mock, attempt }) {
+  const [status, setStatus] = useState("connecting");
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    setStatus("connecting");
+    if (mock) { // deterministic states for screenshots (?live=…)
+      const forced = new URLSearchParams(location.search).get("live");
+      if (forced === "failed" || forced === "connecting") {
+        setStatus(forced);
+        return undefined;
+      }
+      const id = setTimeout(() => setStatus("live"), 700);
+      return () => clearTimeout(id);
+    }
+    let pc = null;
+    let ws = null;
+    let closed = false;
+    const remoteQueue = [];
+    const fail = () => { if (!closed) setStatus("failed"); };
+    const timeout = setTimeout(fail, 20000); // no first frame = fallback
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    ws = new WebSocket(`${proto}//${location.host}`
+      + api(`api/camera/${cam.entity_id}/live`));
+    ws.onmessage = async (event) => {
+      let msg;
+      try { msg = JSON.parse(event.data); } catch { return; }
+      try {
+        if (msg.type === "config") {
+          pc = new RTCPeerConnection(msg.configuration || {});
+          pc.addTransceiver("audio", { direction: "recvonly" });
+          pc.addTransceiver("video", { direction: "recvonly" });
+          if (msg.dataChannel) pc.createDataChannel(msg.dataChannel);
+          pc.ontrack = (e) => {
+            if (videoRef.current && e.streams[0])
+              videoRef.current.srcObject = e.streams[0];
+          };
+          pc.onicecandidate = (e) => {
+            if (e.candidate && ws.readyState === WebSocket.OPEN)
+              ws.send(JSON.stringify(
+                { type: "candidate", candidate: e.candidate.toJSON() }));
+          };
+          pc.onconnectionstatechange = () => {
+            if (pc && ["failed", "closed"].includes(pc.connectionState))
+              fail();
+          };
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          ws.send(JSON.stringify({ type: "offer", sdp: offer.sdp }));
+        } else if (msg.type === "answer" && pc) {
+          await pc.setRemoteDescription({ type: "answer", sdp: msg.answer });
+          for (const candidate of remoteQueue.splice(0))
+            await pc.addIceCandidate(candidate).catch(() => {});
+        } else if (msg.type === "candidate" && pc) {
+          const candidate = { sdpMid: "0", ...msg.candidate };
+          if (pc.remoteDescription)
+            await pc.addIceCandidate(candidate).catch(() => {});
+          else remoteQueue.push(candidate);
+        } else if (msg.type === "error") {
+          fail();
+        }
+      } catch { fail(); }
+    };
+    ws.onerror = fail;
+    ws.onclose = () => { if (!closed) fail(); };
+    const onVis = () => { if (document.hidden) cleanup(); };
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", onVis);
+      try { ws?.send(JSON.stringify({ type: "close" })); } catch { /* gone */ }
+      try { ws?.close(); } catch { /* gone */ }
+      try { pc?.close(); } catch { /* gone */ }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return cleanup;
+  }, [cam.entity_id, mock, attempt]); // eslint-disable-line
+
+  return (<>
+    <div className={`live ${status}`}><i />{livePill(status)}</div>
+    {mock && status === "live" && <div className="live-sim" />}
+    {!mock && (
+      <video ref={videoRef} autoPlay muted playsInline
+        className={status === "live" ? "on" : ""}
+        onPlaying={() => setStatus("live")} />
+    )}
+    {status === "connecting" && (
+      <span className="snap-loading">Live wird verbunden …</span>)}
+    {status === "failed" && (
+      <span className="snap-loading">Live nicht verfügbar — Snapshot</span>)}
+  </>);
+}
+
 function Overview({ state, go, act, toast }) {
   useSnapshotPreload(state.cameras);
   const [h1, h2] = headline(state);
@@ -349,13 +449,13 @@ function Cameras({ state, go, back }) {
               </div>
               <div className="meta"><b>{cam.name}</b>
                 <small>{cam.available
-                  ? `Bewegung ${agoLabel(cam.last_motion)}`
+                  ? motionLabel(cam)
                   : "Nicht verfügbar"}</small></div>
             </button>
           );
         })}
       </div>
-      <div className="note">Tippen für Snapshot und Verlauf.<br />
+      <div className="note">Tippen für Live-Bild und Verlauf.<br />
         Aufnahmen bleiben in der Ring-App.</div>
       <footer><span>Ring Protect aktiv</span><span /></footer>
     </>
@@ -363,29 +463,35 @@ function Cameras({ state, go, back }) {
 }
 
 function CameraDetail({ state, cam, go, back }) {
-  const current = state.cameras.find((c) => c.entity_id === cam.entity_id) || cam;
+  const current = state.cameras.find((c) => c.entity_id === cam.entity_id)
+    || { ...cam, name: cam.name || "Kamera" };
+  const [attempt, setAttempt] = useState(0);
   return (
     <>
       <NavBack title={current.name} back={back} />
       <div className="hero">
-        <div className="live"><i />SNAPSHOT</div>
         <Snapshot cam={current} />
-        <Icon n="cam" />
-        <div className="when">{timeLabel(current.last_motion)}</div>
+        <LiveView cam={current} mock={state.mock} attempt={attempt} />
+        <div className="when">{current.last_motion
+          ? `Letztes Ereignis ${timeLabel(current.last_motion)}`
+          : "Letztes Ereignis unbekannt"}</div>
       </div>
       <div className="btnrow">
         <a className="btn ghost" href="https://ring.com" target="_blank"
           rel="noreferrer" style={{ textDecoration: "none" }}>In Ring öffnen</a>
-        <button className="btn ghost" onClick={() => go("cameras")}>Alle Kameras</button>
+        <button className="btn ghost"
+          onClick={() => setAttempt((a) => a + 1)}>Live erneut</button>
       </div>
       <h2>Verlauf</h2>
       <div className="rows">
         <Row icon="person" title="Bewegung"
-          sub={`${agoLabel(current.last_motion)} · Ring`}
+          sub={current.last_motion
+            ? `${agoLabel(current.last_motion)} · Ring`
+            : "Kein Ereignis in Home Assistant"}
           right={<State cls="warn">Zuletzt</State>} />
       </div>
-      <div className="note">Sprechen und Personenerkennung bleiben in der
-        Ring-App — Home Assistant bekommt sie nicht.</div>
+      <div className="note">Live nur in dieser Ansicht, danach wird die
+        Verbindung geschlossen. Sprechen folgt als nächster Schritt.</div>
       <footer><span>{current.available ? "Verbunden" : "Nicht verfügbar"}</span>
         <span /></footer>
     </>
@@ -489,7 +595,7 @@ function Settings({ state, home, post }) {
           ))}
         </div>
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.1.2</span></footer>
+      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.0</span></footer>
     </>
   );
 }
@@ -533,6 +639,10 @@ function App() {
   const { state, post } = useCasaState();
   const [stack, setStack] = useState(() => {
     const initial = location.hash.replace("#", "");
+    if (initial.startsWith("camera:"))
+      return [{ screen: "cameras", param: null },
+              { screen: "camera",
+                param: { entity_id: `camera.${initial.slice(7)}` } }];
     return initial && initial !== "home"
       ? [{ screen: initial, param: null }] : [];
   });

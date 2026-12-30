@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
@@ -133,13 +133,21 @@ def _mock_raw() -> dict:
         "keypad_motion": False,
         "cameras": [
             {"entity_id": f"camera.{slug}", "name": name, "available": True,
-             "last_motion": _iso(mins)}
+             "stream": True}
+            for slug, name in [
+                ("front_door", "Haustür"), ("front", "Vorderseite"),
+                ("entry", "Eingang"), ("garden", "Garten"),
+                ("basement", "Untergeschoss"), ("living", "Wohnzimmer")]],
+        # Motion time comes from motion events, never from the camera
+        # entity (its last_changed is the idle state, not the event).
+        # Cameras without a motion event honestly report unknown.
+        "motion_events": [
+            {"entity_id": f"event.{slug}_bewegung", "name": f"{name} Bewegung",
+             "at": _iso(mins)}
             for slug, name, mins in [
                 ("front_door", "Haustür", 2 if exc else 95),
                 ("front", "Vorderseite", 5 if exc else 38),
-                ("entry", "Eingang", 370), ("garden", "Garten", 1500),
-                ("basement", "Untergeschoss", 1500),
-                ("living", "Wohnzimmer", 1500)]][:6],
+                ("entry", "Eingang", 370)]],
         "lights_on": 0 if (away or night) else 3,
         "light_ids": [f"light.room_{i}" for i in range(6)],
         "climate_ids": ["climate.living", "climate.bedroom"],
@@ -162,9 +170,9 @@ if MOCK and MOCK_SCENARIO in ("away", "night"):
 # source of truth; the websocket below is only a change trigger.
 TEMPLATE = """
 {% set ns = namespace(persons=[], contacts=[], cameras=[], lights=[],
-                      climates=[], temps=[], alarm=none, weather=none,
-                      waste=none, siren=none, chirps=none, helper=none,
-                      keypad=false) %}
+                      climates=[], temps=[], motions=[], alarm=none,
+                      weather=none, waste=none, siren=none, chirps=none,
+                      helper=none, keypad=false) %}
 {% for s in states.person %}
   {% set ns.persons = ns.persons + [{'entity_id': s.entity_id,
     'name': s.name, 'state': s.state,
@@ -186,12 +194,22 @@ TEMPLATE = """
   {% endif %}
   {% if dc == 'motion' and 'keypad' in s.entity_id %}
     {% set ns.keypad = s.state == 'on' %}
+  {% elif dc == 'motion' and s.state != 'unavailable' %}
+    {% set ns.motions = ns.motions + [{'entity_id': s.entity_id,
+      'name': s.name, 'at': s.last_changed.isoformat()}] %}
+  {% endif %}
+{% endfor %}
+{% for s in states.event %}
+  {% if s.attributes.get('device_class') == 'motion'
+        and s.state not in ['unknown', 'unavailable'] %}
+    {% set ns.motions = ns.motions + [{'entity_id': s.entity_id,
+      'name': s.name, 'at': s.state}] %}
   {% endif %}
 {% endfor %}
 {% for s in states.camera %}
   {% set ns.cameras = ns.cameras + [{'entity_id': s.entity_id,
     'name': s.name, 'available': s.state != 'unavailable',
-    'last_motion': s.last_changed.isoformat()}] %}
+    'stream': true}] %}
 {% endfor %}
 {% for s in states.light %}
   {% set ns.lights = ns.lights + [s.entity_id] %}
@@ -217,6 +235,7 @@ TEMPLATE = """
 {% endfor %}
 {{ {'persons': ns.persons, 'alarm': ns.alarm, 'contacts': ns.contacts,
     'keypad_motion': ns.keypad, 'cameras': ns.cameras,
+    'motion_events': ns.motions,
     'lights_on': states.light | selectattr('state', 'eq', 'on')
       | list | count,
     'light_ids': ns.lights, 'climate_ids': ns.climates,
@@ -389,6 +408,46 @@ def _age_s(iso: str | None) -> float | None:
         return None
 
 
+_MOTION_NOISE = {"bewegung", "motion", "klingel", "ding", "kamera",
+                 "camera", "live", "view", "ring"}
+
+
+def _norm_name(name: str) -> set[str]:
+    cleaned = "".join(ch if ch.isalnum() else " " for ch in name.lower())
+    return {w for w in cleaned.split() if w not in _MOTION_NOISE}
+
+
+def match_motion(cameras: list[dict], motions: list[dict]) -> list[dict]:
+    """Attach last-motion time from motion events, matched by name.
+
+    The camera entity's own last_changed is its idle state, not the
+    last event — using it made the snapshot age a lie. A camera
+    without a matching motion event honestly gets None (unknown).
+    """
+    result = []
+    for cam in cameras:
+        cam_words = _norm_name(cam.get("name", ""))
+        best_score, best_at = 0, None
+        for motion in motions:
+            words = _norm_name(motion.get("name", ""))
+            if not cam_words or not words:
+                continue
+            if cam_words == words:
+                score = 3
+            elif cam_words <= words or words <= cam_words:
+                score = 2
+            elif cam_words & words:
+                score = 1
+            else:
+                continue
+            at = motion.get("at")
+            if score > best_score or (score == best_score and at
+                                      and (best_at is None or at > best_at)):
+                best_score, best_at = score, at
+        result.append(dict(cam, last_motion=best_at))
+    return result
+
+
 def derive(raw: dict) -> dict:
     """Raw HA shape -> public state. Pure, unit-tested."""
     settings = app_state["settings"]
@@ -407,10 +466,12 @@ def derive(raw: dict) -> dict:
             home = True
         persons.append({"id": person["entity_id"], "name": person["name"],
                         "home": home, "since": person.get("since")})
+    cameras = match_motion(raw.get("cameras", []),
+                           raw.get("motion_events", []))
     exceptions = []
     snoozed = (_age_s(app_state.get("snoozed_until")) or 1) < 0
     if settings["exc_motion"] and not snoozed:
-        for cam in raw.get("cameras", []):
+        for cam in cameras:
             age = _age_s(cam.get("last_motion"))
             if age is not None and 0 <= age < MOTION_EXCEPTION_S:
                 exc_id = f"motion:{cam['entity_id']}:{cam['last_motion']}"
@@ -447,7 +508,7 @@ def derive(raw: dict) -> dict:
         "persons": persons, "alarm": raw.get("alarm"),
         "contacts": raw.get("contacts", []),
         "keypad_motion": raw.get("keypad_motion", False),
-        "cameras": raw.get("cameras", []),
+        "cameras": cameras,
         "lights_on": raw.get("lights_on", 0),
         "lights_total": len(raw.get("light_ids", [])),
         "temp": raw.get("temp"), "weather": raw.get("weather"),
@@ -903,6 +964,175 @@ async def camera_snapshot(entity_id: str):
             time.monotonic(), response.content, media)
         return Response(response.content, media_type=media,
                         headers=headers)
+
+
+# ------------------------------------------------------------- live view
+# Native HA/Ring WebRTC. Casa relays only the signaling over its own
+# websocket with the supervisor token (never in the frontend); media
+# flows peer-to-peer browser <-> Ring/go2rtc, not through Ingress.
+# On demand only: one session while the detail screen is open,
+# closed on leave — a permanent Ring stream blocks motion events
+# and drains battery cameras. Talk (HA 2026.12 Labs preview) is
+# step two; this is recvonly.
+
+def ha_webrtc_offer(entity_id: str, offer_sdp: str, msg_id: int) -> dict:
+    return {"id": msg_id, "type": "camera/webrtc/offer",
+            "entity_id": entity_id, "offer": offer_sdp}
+
+
+def ha_webrtc_candidate(entity_id: str, session_id: str,
+                        candidate: dict, msg_id: int) -> dict:
+    return {"id": msg_id, "type": "camera/webrtc/candidate",
+            "entity_id": entity_id, "session_id": session_id,
+            "candidate": candidate}
+
+
+def parse_ha_webrtc_event(message: dict) -> dict | None:
+    """HA subscription event -> client message, or None to ignore."""
+    if message.get("type") != "event":
+        return None
+    event = message.get("event") or {}
+    if event.get("type") not in ("session", "answer", "candidate", "error"):
+        return None
+    return event
+
+
+def client_config_payload(result: dict | None) -> dict:
+    result = result or {}
+    configuration = result.get("configuration") or {
+        key: result[key] for key in ("iceServers", "iceTransportPolicy")
+        if key in result}
+    return {"type": "config", "configuration": configuration,
+            "dataChannel": result.get("dataChannel")}
+
+
+@app.websocket("/api/camera/{entity_id}/live")
+async def camera_live(client: WebSocket, entity_id: str):
+    await client.accept()
+    if not entity_id.startswith("camera."):
+        await client.close(code=4400)
+        return
+    if MOCK:
+        await client.send_json({"type": "error", "code": "mock",
+                                "message": "Live nur mit Home Assistant"})
+        await client.close()
+        return
+    await store.refresh()
+    known = {c["entity_id"] for c in store.raw.get("cameras", [])}
+    if entity_id not in known or not TOKEN:
+        await client.send_json({"type": "error", "code": "unknown_camera",
+                                "message": "Kamera nicht gefunden"})
+        await client.close()
+        return
+    import websockets
+
+    session_id: str | None = None
+    pending: list[dict] = []
+    next_id = 10
+    offer_id: int | None = None
+    try:
+        async with websockets.connect(HA_WS_URL, max_size=2 ** 22) as ha:
+            await ha.recv()  # auth_required
+            await ha.send(json.dumps(
+                {"type": "auth", "access_token": TOKEN}))
+            auth = json.loads(await ha.recv())
+            if auth.get("type") != "auth_ok":
+                raise ConnectionError("HA websocket auth failed")
+            await ha.send(json.dumps(
+                {"id": 1, "type": "camera/webrtc/get_client_config",
+                 "entity_id": entity_id}))
+            while True:  # client config result (skip anything else)
+                message = json.loads(await asyncio.wait_for(ha.recv(), 10))
+                if message.get("id") == 1:
+                    break
+            if not message.get("success"):
+                await client.send_json(
+                    {"type": "error", "code": "no_webrtc",
+                     "message": "Kamera unterstützt kein WebRTC"})
+                return
+            await client.send_json(
+                client_config_payload(message.get("result")))
+
+            async def client_to_ha() -> None:
+                nonlocal next_id, offer_id
+                while True:
+                    msg = await client.receive_json()
+                    kind = msg.get("type")
+                    if kind == "offer" and msg.get("sdp"):
+                        offer_id = 2
+                        await ha.send(json.dumps(ha_webrtc_offer(
+                            entity_id, msg["sdp"], offer_id)))
+                    elif kind == "candidate" and msg.get("candidate"):
+                        if session_id:
+                            next_id += 1
+                            await ha.send(json.dumps(ha_webrtc_candidate(
+                                entity_id, session_id, msg["candidate"],
+                                next_id)))
+                        else:  # held until HA names the session
+                            pending.append(msg["candidate"])
+                    elif kind == "close":
+                        return
+
+            async def ha_to_client() -> None:
+                nonlocal session_id, next_id
+                async for raw in ha:
+                    try:
+                        message = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if message.get("type") == "result" \
+                            and not message.get("success"):
+                        await client.send_json(
+                            {"type": "error", "code": "offer_failed",
+                             "message": "Live-Start abgelehnt"})
+                        return
+                    event = parse_ha_webrtc_event(message)
+                    if not event:
+                        continue
+                    if event["type"] == "session":
+                        session_id = event.get("session_id")
+                        for candidate in pending:
+                            next_id += 1
+                            await ha.send(json.dumps(ha_webrtc_candidate(
+                                entity_id, session_id, candidate, next_id)))
+                        pending.clear()
+                    await client.send_json(event)
+                    if event["type"] == "error":
+                        return
+
+            tasks = [asyncio.create_task(client_to_ha()),
+                     asyncio.create_task(ha_to_client())]
+            try:
+                done, _ = await asyncio.wait(
+                    tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:  # surface real errors, not disconnects
+                    if task.exception() and not isinstance(
+                            task.exception(),
+                            (WebSocketDisconnect, ConnectionError)):
+                        raise task.exception()
+            finally:
+                for task in tasks:
+                    task.cancel()
+                if offer_id is not None:  # ends HA's camera session
+                    try:
+                        await ha.send(json.dumps(
+                            {"id": 99, "type": "unsubscribe_events",
+                             "subscription": offer_id}))
+                    except Exception:  # noqa: BLE001, S110 - best effort close
+                        pass
+    except (WebSocketDisconnect, ConnectionError, TimeoutError):
+        pass
+    except Exception as exc:  # noqa: BLE001 - honest fallback, no hang
+        try:
+            await client.send_json({"type": "error", "code": "relay_failed",
+                                    "message": f"Live nicht verfügbar: {exc}"})
+        except Exception:  # noqa: BLE001, S110
+            pass
+    finally:
+        try:
+            await client.close()
+        except Exception:  # noqa: BLE001, S110
+            pass
 
 
 # ---------------------------------------------------------------- static

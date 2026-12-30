@@ -54,7 +54,7 @@ def test_open_contact_exception_after_threshold():
 
 def test_motion_exception_and_dismiss():
     raw = main._mock_raw()
-    raw["cameras"][0]["last_motion"] = main._iso(2)
+    raw["motion_events"][0]["at"] = main._iso(2)
     exc = [e for e in main.derive(raw)["exceptions"]
            if e["kind"] == "motion"]
     assert exc
@@ -124,3 +124,42 @@ def test_contact_exception_kind():
            if e["kind"] == "contact"]
     assert exc[0]["contact_kind"] == "door"
     assert exc[0]["sub"] == "Türkontakt"
+
+
+def test_motion_time_from_events_not_camera():
+    state = main.derive(main._mock_raw())
+    by_id = {c["entity_id"]: c for c in state["cameras"]}
+    assert by_id["camera.front_door"]["last_motion"] is not None
+    # No motion event for these: honestly unknown, never invented.
+    assert by_id["camera.garden"]["last_motion"] is None
+    assert by_id["camera.living"]["last_motion"] is None
+
+
+def test_match_motion_prefers_exact_and_latest():
+    cams = [{"entity_id": "camera.front", "name": "Vorderseite"},
+            {"entity_id": "camera.front_door", "name": "Haustür"}]
+    motions = [
+        {"name": "Vorderseite Bewegung", "at": "2026-12-30T10:00:00+00:00"},
+        {"name": "Haustür Bewegung", "at": "2026-12-30T11:00:00+00:00"},
+        {"name": "Haustür Klingeln", "at": "2026-12-30T12:00:00+00:00"},
+    ]
+    matched = main.match_motion(cams, motions)
+    assert matched[0]["last_motion"] == "2026-12-30T10:00:00+00:00"
+    assert matched[1]["last_motion"] == "2026-12-30T11:00:00+00:00"
+
+
+def test_webrtc_signaling_translation():
+    offer = main.ha_webrtc_offer("camera.x", "v=0...", 2)
+    assert offer == {"id": 2, "type": "camera/webrtc/offer",
+                     "entity_id": "camera.x", "offer": "v=0..."}
+    cand = main.ha_webrtc_candidate("camera.x", "s1", {"candidate": "c"}, 11)
+    assert cand["type"] == "camera/webrtc/candidate"
+    assert cand["session_id"] == "s1"
+    event = {"type": "event", "id": 2,
+             "event": {"type": "answer", "answer": "v=0..."}}
+    assert main.parse_ha_webrtc_event(event)["answer"] == "v=0..."
+    assert main.parse_ha_webrtc_event({"type": "result"}) is None
+    payload = main.client_config_payload(
+        {"configuration": {"iceServers": []}, "dataChannel": "x"})
+    assert payload["configuration"] == {"iceServers": []}
+    assert payload["dataChannel"] == "x"

@@ -86,3 +86,17 @@ test("back stack: exception -> camera -> exception, home resets", () => {
   assert.equal(navCurrent(navBack(stack)).screen, "exception");
   assert.deepEqual(navPush(stack, "home"), []);
 });
+
+import { livePill, motionLabel } from "../src/logic.js";
+
+test("motion label honest when unknown", () => {
+  assert.equal(motionLabel({ last_motion: null }), "Bewegung unbekannt");
+  assert.match(motionLabel({ last_motion: new Date().toISOString() }),
+    /^Bewegung /);
+});
+
+test("live pill states", () => {
+  assert.equal(livePill("live"), "LIVE");
+  assert.equal(livePill("connecting"), "VERBINDE …");
+  assert.equal(livePill("failed"), "SNAPSHOT");
+});

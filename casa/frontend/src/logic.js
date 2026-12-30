@@ -131,3 +131,12 @@ export const navPush = (stack, screen, param = null) =>
 export const navBack = (stack) => stack.slice(0, -1);
 export const navCurrent = (stack) =>
   stack.length ? stack[stack.length - 1] : { screen: "home", param: null };
+
+// Camera motion time comes from motion events; unknown stays honest.
+export const motionLabel = (cam) => cam?.last_motion
+  ? `Bewegung ${agoLabel(cam.last_motion)}`
+  : "Bewegung unbekannt";
+
+export const livePill = (status) => ({
+  connecting: "VERBINDE …", live: "LIVE", failed: "SNAPSHOT",
+}[status] || "SNAPSHOT");
