@@ -193,7 +193,7 @@ def test_exception_severity_contact_needs_alarm_needs_waste_own_slot():
 
 
 def test_app_links_generic_max_and_editable():
-    from casa.app.main import clean_app_links
+    clean_app_links = main.clean_app_links
     links = clean_app_links([
         {"path": "a1_light", "title": "Licht", "sub": "Räume steuern"},
         {"path": "/b2_heat/", "title": "", "sub": ""},

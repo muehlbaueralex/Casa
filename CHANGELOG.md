@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- Fix app-links test import so CI pytest passes.
+
 ## 0.2.4
 
 - Generic app-link slot: "Mehr steuern" footer rows on Home in

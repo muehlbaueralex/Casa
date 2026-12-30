@@ -783,7 +783,7 @@ function Settings({ state, home, post }) {
           </div>
         )}
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.4</span></footer>
+      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.5</span></footer>
     </>
   );
 }
