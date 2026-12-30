@@ -5,7 +5,7 @@ import { actionSub, agoLabel, alarmDelayLeft, alarmLabel, alarmProgress,
          alarmRejectToast, alarmTarget, checklist, countdownLabel,
          contactKind, appPanels, exceptionSummary, headline, hintExceptions,
          isStale, lightsAction, MAX_APP_LINKS, needsExceptions, livePill,
-         motionLabel, personsHome, selectedAppLinks, unselectedAppPanels,
+         motionLabel, personsHome, primaryAction, selectedAppLinks, unselectedAppPanels,
          updatesCount, openContacts, openLabel, wasteSlot,
          navBack, navCurrent, navPush, pollInterval, subline, timeLabel,
          } from "./logic.js";
@@ -391,6 +391,18 @@ function Overview({ state, go, act, toast, showToast, stale, lastSeen,
   const appLinks = state.settings.app_links
     ? selectedAppLinks(panels, state.app_links) : [];
   const [sheet, setSheet] = useState(false);
+  const [, setMinute] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setMinute((m) => m + 1), 30000);
+    return () => clearInterval(id);
+  }, []);
+  // Mock screenshots pin the clock (?hour=0.8); live uses now.
+  const mockHour = state.mock
+    ? Number(new URLSearchParams(location.search).get("hour")) : NaN;
+  const clock = Number.isFinite(mockHour) && mockHour >= 0
+    ? new Date(2026, 11, 30, Math.floor(mockHour),
+               Math.round((mockHour % 1) * 60)) : new Date();
+  const primary = primaryAction(state, clock);
   useSnapshotPreload(state.cameras);
   const [h1, h2] = headline(state);
   const open = openContacts(state);
@@ -462,13 +474,21 @@ function Overview({ state, go, act, toast, showToast, stale, lastSeen,
         )}
       </div>
       <div className="actions">
-        {actions.map(([icon, title, sub, cls, onClick]) => (
-          <button key={title} className={`action ${cls}`} onClick={onClick}
+        {actions.map(([icon, title, sub, cls, onClick]) => {
+          const key = { Verlassen: "leave", Ankommen: "arrive",
+            Aufstehen: "wake", Alarm: "alarm", Nacht: "night" }[title]
+            || "lights";
+          const finalCls = key === primary
+            ? `${cls.replace("primary", "").trim()} primary`.trim()
+            : cls.replace("primary", "").trim();
+          return (
+          <button key={title} className={`action ${finalCls}`} onClick={onClick}
             disabled={stale && title !== "Alarm"}>
             <div className="ic"><Icon n={icon} /></div>
             <div><b>{title}</b><span>{sub}</span></div>
           </button>
-        ))}
+          );
+        })}
       </div>
       {(() => {
         // Fit A (0.2.6): no captions on Home, exception/hint and

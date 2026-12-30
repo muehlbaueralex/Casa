@@ -278,3 +278,22 @@ test("pending is entry delay, disarming is honest", () => {
     ["Alarm wird deaktiviert.", "Einen Moment."]);
   assert.equal(alarmLabel({ state: "pending" }), "Eingangszeit läuft");
 });
+
+import { primaryAction } from "../src/logic.js";
+
+test("primary action follows time of day, positions stable", () => {
+  const home = { mode: "home", alarm: { state: "disarmed" } };
+  const wed = (h, m = 0) => new Date(2026, 11, 30, h, m);
+  const sat = (h) => new Date(2026, 11, 26, h);
+  assert.equal(primaryAction(home, wed(0, 49)), "night");
+  assert.equal(primaryAction(home, wed(7)), "leave");
+  assert.equal(primaryAction(home, wed(20)), "leave");
+  assert.equal(primaryAction(home, wed(22, 30)), "night");
+  assert.equal(primaryAction(home, sat(7)), "night");
+  assert.equal(primaryAction(home, sat(10)), "leave");
+  assert.equal(primaryAction({ mode: "away" }, wed(1)), "arrive");
+  assert.equal(primaryAction({ mode: "night" }, wed(7)), "wake");
+  assert.equal(primaryAction({ mode: "night" }, wed(2)), "lights");
+  assert.equal(primaryAction({ ...home,
+    alarm: { state: "triggered" } }, wed(7)), "alarm");
+});

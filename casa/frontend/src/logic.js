@@ -367,3 +367,19 @@ export function selectedAppLinks(panels, selected = []) {
 // to HA's own updates page; Casa shows, HA installs.
 export const updatesCount = (state) =>
   Math.max(0, Math.trunc(state?.updates) || 0);
+
+// Context primary action (0.2.9): card positions never move
+// (muscle memory), only the white highlight follows the time
+// of day. At 00:49 the sensible next step is Nacht, not
+// Verlassen. Alarm trouble outranks the clock.
+export function primaryAction(state, date = new Date()) {
+  const alarm = state.alarm?.state;
+  if (["triggered", "pending"].includes(alarm)) return "alarm";
+  if (state.mode === "away") return "arrive";
+  const hour = date.getHours() + date.getMinutes() / 60;
+  const weekend = [0, 6].includes(date.getDay());
+  const sleepTime = hour >= 22 || hour < (weekend ? 9 : 5);
+  if (state.mode === "night")
+    return sleepTime ? "lights" : "wake";
+  return sleepTime ? "night" : "leave";
+}

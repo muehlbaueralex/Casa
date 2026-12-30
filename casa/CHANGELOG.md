@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.9
+
+- Context primary action: card positions stay stable, the white
+  highlight follows the time of day — Nacht from 22:00 (weekend
+  until 09:00), Verlassen by day, Ankommen while away, Aufstehen
+  in the morning; a triggered alarm outranks the clock.
+
 ## 0.2.8
 
 - Home without the duplicate Casa title: content moves up,

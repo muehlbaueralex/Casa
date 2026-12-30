@@ -81,9 +81,13 @@ mode across alarm, lights and heating.
   right), min-height 84 px, label 17 px/650, sub 13 px
   (Fit A, 0.2.6). No captions on Home (AKTIONEN / HINWEISE /
   MEHR STEUERN removed — grouping carries the structure).
-  Primary = white card; active = green tint. Context-aware:
-  the primary action is the next sensible step (Verlassen at
-  home, Ankommen away, Aufstehen at night).
+  Primary = white card; active = green tint. Context-aware
+  (0.2.9): card positions never move (muscle memory), only the
+  white highlight follows mode + time of day — Nacht 22:00–05:00
+  (weekend until 09:00), Verlassen by day/evening, Ankommen
+  while away, Aufstehen on a night-mode morning (dim lights
+  deep at night); triggered/pending alarm outranks the clock.
+  At 00:49 the next step is sleep, not leaving.
 - Rows: grouped card, 15 px, icon circle, title + sub, state or
   chevron right. Warn = orange tint, alert = red, ok = green.
 - Footer app-link pills (0.2.4 slot, pills since Fit A 0.2.6):
@@ -275,6 +279,7 @@ placeholder until they fade in (0.1.2).
   (only dashboards can); a fullscreen dashboard wrapper or a
   custom panel would be needed — undecided, not faked.
 
+- 0.2.9: context primary action by time of day.
 - 0.2.8: Home title removed (content up, icons stay),
   Alarm Inaktiv/Zuhause/Abwesend segment, exit-delay button
   progress (Abwesend loading/countdown, Zuhause/Inaktiv
