@@ -27,7 +27,7 @@ h2{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;
 .action.primary span{color:#636366}
 .action.active{background:#14301f}.action.active span{color:#7ee2a0}
 .action:active,.btn:active{transform:scale(.985)}
-.rows{background:#1c1c1e;border-radius:20px;overflow:hidden}
+.rows{background:#1c1c1e;border-radius:20px;overflow:hidden;flex:none}
 .row{display:flex;align-items:center;gap:12px;padding:15px 16px;font-size:15px;width:100%}
 .row+.row{border-top:1px solid rgba(255,255,255,.07)}
 .row .ic{width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.07);display:grid;place-items:center;flex:none}
@@ -92,3 +92,34 @@ footer{margin-top:auto;padding-top:14px;display:flex;justify-content:space-betwe
 .sheet{background:#141416;border-radius:24px 24px 0 0;padding:18px 16px 28px;width:100%;max-height:78dvh;overflow-y:auto}
 .sheet-head{display:flex;justify-content:space-between;align-items:center;font-size:20px}
 .sheet h2{margin:22px 0 10px}
+.waste-slot{margin-top:12px;flex:none}
+.waste-slot .row{padding:11px 16px}
+.more-links{margin-top:auto;border-top:1px solid rgba(255,255,255,.09);padding-top:14px;flex:none}
+.more-cap{color:#636366;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px}
+.more-row{display:flex;align-items:center;gap:12px;width:100%;padding:9px 2px;font-size:16px}
+.more-row .ic{width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.07);display:grid;place-items:center;flex:none}
+.more-row b{font-weight:600}
+.more-sub{color:#8e8e93;font-size:13px}
+.more-row .chev{margin-left:auto;color:#636366;font-size:18px}
+.more-row:active{opacity:.65}
+.dim-row{opacity:.45}
+.app-link-row{gap:10px}
+.app-link-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:38%}
+.app-link-sub{flex:1;min-width:0;background:none;border:0;outline:none;color:#8e8e93;font:inherit;font-size:14px;padding:6px 2px}
+.app-link-sub:focus{color:#fff}
+.list-btn{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;flex:none;color:#fff}
+.list-btn svg{width:16px;height:16px;stroke-width:2.4}
+.list-btn.plus{background:#30d158}
+.list-btn.minus{background:#ff453a;margin-left:auto}
+.app-link-add{gap:12px}
+.app-link-add:active{opacity:.65}
+.picker-row .list-btn{margin-left:auto}
+@media (max-height:860px){
+.status{margin-top:18px}
+.presence{margin-top:14px}
+h2{margin:20px 0 8px}
+.action{padding:14px;min-height:96px}
+.action b{margin-top:8px}
+.more-links{padding-top:10px}
+.more-row{padding:6px 2px}
+}

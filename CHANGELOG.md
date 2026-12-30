@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.4
+
+- Generic app-link slot: "Mehr steuern" footer rows on Home in
+  every house mode (variant C), linking to existing Home
+  Assistant app panels. Nothing app-specific is hardcoded:
+  Settings is an iOS-style list: a toggle (off = that row
+  only), entries with a red minus, and a green plus row that
+  opens a picker with the app panels HA actually has; up to
+  two can be added. The app name is the panel title and stays
+  fixed, only the short description is editable (default
+  "App öffnen"). Panel paths are discovered
+  from HA's panel registry in the parent frame — installed
+  slugs carry a repository hash — with no extra Supervisor
+  permission. A selected app that disappears shows no row.
+- Papier/waste gets its own slot directly under the exceptions
+  on Home ("Abholung heute/morgen/in X Tagen") instead of an
+  exception hint or a tiny footer line; the app links stay the
+  footer below it. Settings keeps the toggle under
+  "Ausnahmen & Abholung"; app links are the last settings
+  section.
+
 ## 0.2.3
 
 - Optimized screen logic: Ankommen is one tap (no confirmation

@@ -136,3 +136,63 @@ test("hint motion does not change headline, summary picks worst", () => {
   assert.equal(sum.count, 2);
   assert.equal(exceptionSummary({ exceptions: [] }), null);
 });
+
+import { appPanels, selectedAppLinks, unselectedAppPanels,
+         MAX_APP_LINKS } from "../src/logic.js";
+
+test("app panels are generic existing HA apps, Casa excluded", () => {
+  const panels = {
+    a1_light: { url_path: "a1_light", title: "Licht App",
+                component_name: "app", icon: "mdi:lightbulb-outline",
+                config: { addon: "a1_light" } },
+    b2_heat: { url_path: "b2_heat", title: "Heizung App",
+               component_name: "app", icon: "mdi:home-thermometer-outline",
+               config: { addon: "b2_heat" } },
+    c3_casa: { url_path: "c3_casa", title: "Casa",
+               component_name: "app", config: { addon: "c3_casa" } },
+    lovelace: { url_path: "lovelace", title: "Übersicht",
+                component_name: "lovelace" },
+  };
+  assert.deepEqual(appPanels(panels).map((p) => [p.path, p.icon]),
+    [["b2_heat", "thermo"], ["a1_light", "bulb"]]);
+  // app name is fixed (panel title, edited name ignored),
+  // description is editable, blank falls back to the default,
+  // vanished panels drop out, selection capped at max
+  const selected = [
+    { path: "a1_light", title: "Licht", sub: "Räume steuern" },
+    { path: "gone", title: "Alt", sub: "" },
+    { path: "b2_heat", title: "", sub: "" },
+    { path: "b2_heat", title: "Extra", sub: "" },
+  ];
+  assert.equal(MAX_APP_LINKS, 2);
+  assert.deepEqual(selectedAppLinks(panels, selected), [
+    { path: "a1_light", title: "Licht App", sub: "Räume steuern",
+      icon: "bulb" },
+  ]);
+  // picker offers only apps that are not already selected
+  assert.deepEqual(
+    unselectedAppPanels(panels, [{ path: "a1_light" }])
+      .map((p) => p.path),
+    ["b2_heat"]);
+  assert.deepEqual(unselectedAppPanels(panels,
+    [{ path: "a1_light" }, { path: "b2_heat" }]), []);
+  assert.deepEqual(selectedAppLinks(panels,
+    [{ path: "b2_heat", title: "", sub: "" }]),
+    [{ path: "b2_heat", title: "Heizung App", sub: "App öffnen",
+       icon: "thermo" }]);
+});
+
+import { wasteSlot } from "../src/logic.js";
+
+test("waste has own slot under exceptions, links stay footer", () => {
+  const base = { settings: { exc_waste: true } };
+  assert.deepEqual(
+    wasteSlot({ ...base, waste: { label: "Papier", in_days: 2 } }),
+    { title: "Papier", sub: "Abholung in 2 Tagen", urgent: false });
+  assert.deepEqual(
+    wasteSlot({ ...base, waste: { label: "Papier", in_days: 1 } }),
+    { title: "Papier", sub: "Abholung morgen", urgent: true });
+  assert.equal(wasteSlot({ settings: { exc_waste: false },
+    waste: { label: "Papier", in_days: 1 } }), null);
+  assert.equal(wasteSlot({ ...base, waste: null }), null);
+});

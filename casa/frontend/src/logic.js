@@ -80,6 +80,19 @@ export function exceptionSummary(state) {
            severity: needs.length ? "needs" : "hint" };
 }
 
+// Waste (e.g. Papier) has its own slot under the exceptions on
+// Home — it is a household appointment, not an exception and not
+// a footer footnote. App links stay the footer below it.
+export function wasteSlot(state) {
+  if (!state.settings?.exc_waste || !state.waste) return null;
+  const days = state.waste.in_days;
+  const sub = days <= 0 ? "Abholung heute"
+    : days === 1 ? "Abholung morgen"
+    : `Abholung in ${days} Tagen`;
+  return { title: state.waste.label || "Müll", sub,
+           urgent: days <= 1 };
+}
+
 export function headline(state) {
   const exc = needsExceptions(state).length;
   const open = openContacts(state);
@@ -170,3 +183,61 @@ export const motionLabel = (cam) => cam?.last_motion
 export const livePill = (status) => ({
   connecting: "VERBINDE …", live: "LIVE", failed: "SNAPSHOT",
 }[status] || "SNAPSHOT");
+
+// Generic app-link slot (0.2.4): existing HA app panels are
+// discovered from HA's panel registry (hass.panels in the parent
+// frame). Nothing app-specific is hardcoded. Settings is an
+// iOS-style list: toggle, entries with a minus, a plus row that
+// opens the picker, max MAX_APP_LINKS. The app name is the panel
+// title and stays fixed; only the short description is editable
+// (default "App öffnen").
+export const MAX_APP_LINKS = 2;
+
+const panelIcon = (panel) => {
+  const icon = String(panel?.icon || "");
+  if (/light|bulb/.test(icon)) return "bulb";
+  if (/thermo|temperature|heating/.test(icon)) return "thermo";
+  if (/music|speaker|audio/.test(icon)) return "music";
+  if (/camera|video/.test(icon)) return "cam";
+  return "app";
+};
+
+export function appPanels(panels = {}) {
+  return Object.values(panels || {})
+    .filter((p) => p?.url_path && p?.title
+      && (p.component_name === "app" || p.config?.addon)
+      && !String(p.config?.addon || p.url_path).toLowerCase()
+        .endsWith("_casa")
+      && String(p.title).toLowerCase() !== "casa")
+    .map((p) => ({
+      path: p.url_path,
+      title: p.title,
+      sub: "App öffnen",
+      icon: panelIcon(p),
+    }))
+    .sort((a, b) => a.title.localeCompare(b.title, "de"));
+}
+
+// Panels the picker can still offer: existing apps that are not
+// already selected.
+export function unselectedAppPanels(panels, selected = []) {
+  const chosen = new Set((selected || []).map((l) => l.path));
+  return appPanels(panels).filter((p) => !chosen.has(p.path));
+}
+
+// Selected links that still exist as panels, in selection order.
+// The name is always the panel title (fixed, never edited); the
+// description is the user's text, defaulting when blank.
+export function selectedAppLinks(panels, selected = []) {
+  const available = new Map(appPanels(panels).map((p) => [p.path, p]));
+  return (selected || []).slice(0, MAX_APP_LINKS).flatMap((link) => {
+    const panel = available.get(link.path);
+    if (!panel) return [];
+    return [{
+      path: panel.path,
+      title: panel.title,
+      sub: link.sub?.trim() || panel.sub,
+      icon: panel.icon,
+    }];
+  });
+}

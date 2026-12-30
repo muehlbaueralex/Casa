@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { agoLabel, alarmLabel, alarmRejectToast, checklist, contactKind,
-         exceptionSummary, headline, hintExceptions, lightsAction, needsExceptions, livePill, motionLabel,
-         openContacts, openLabel,
+         appPanels, exceptionSummary, headline, hintExceptions, lightsAction, MAX_APP_LINKS,
+         needsExceptions, livePill, motionLabel, selectedAppLinks,
+         unselectedAppPanels,
+         openContacts, openLabel, wasteSlot,
          navBack, navCurrent, navPush, pollInterval, subline, timeLabel,
          } from "./logic.js";
 
@@ -24,6 +26,10 @@ const I = {
   siren: <><path d="M6 16v-4a6 6 0 0 1 12 0v4" /><path d="M4 16h16v3H4z" /></>,
   thermo: <path d="M10 4a2 2 0 0 1 4 0v9.3a4.5 4.5 0 1 1-4 0Z" />,
   person: <><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 5-5.5 8-5.5s6.5 1.5 8 5.5" /></>,
+  app: <><rect x="4" y="4" width="7" height="7" rx="2" /><rect x="13" y="4" width="7" height="7" rx="2" /><rect x="4" y="13" width="7" height="7" rx="2" /><rect x="13" y="13" width="7" height="7" rx="2" /></>,
+  music: <><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
   gear: <><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.1.1a2 2 0 0 1-2 .2l-.2-.1a2 2 0 0 0-2.8 1.4l-.1.4a2 2 0 0 0 .7 2.3l.1.1a2 2 0 0 1 .7 1.9v.2a2 2 0 0 1-.7 1.9l-.1.1a2 2 0 0 0-.7 2.3l.1.4a2 2 0 0 0 2.8 1.4l.2-.1a2 2 0 0 1 2 .2l.1.1a2 2 0 0 1 1 1.7V20a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.1-.1a2 2 0 0 1 2-.2l.2.1a2 2 0 0 0 2.8-1.4l.1-.4a2 2 0 0 0-.7-2.3l-.1-.1a2 2 0 0 1-.7-1.9v-.2a2 2 0 0 1 .7-1.9l.1-.1a2 2 0 0 0 .7-2.3l-.1-.4a2 2 0 0 0-2.8-1.4l-.2.1a2 2 0 0 1-2-.2l-.1-.1a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2Z" /><circle cx="12" cy="12" r="3" /></>,
 };
 const Icon = ({ n }) => <svg viewBox="0 0 24 24">{I[n]}</svg>;
@@ -288,7 +294,69 @@ function LiveView({ cam, mock, attempt, onStatus }) {
   </>);
 }
 
-function Overview({ state, go, act, toast }) {
+// Generic app-link slot: existing HA app panels come from HA's
+// panel registry in the parent frame (same origin through
+// Ingress, also nested in the dashboard wrapper). Selection
+// and description live in Casa settings (backend state); the
+// app name is the panel title and stays fixed;
+// nothing app-specific is hardcoded, no extra Supervisor
+// permission. Panel gone = row gone, honestly.
+const MOCK_PANELS = {
+  mock_light: { url_path: "mock_light", title: "Licht App",
+    component_name: "app", icon: "mdi:lightbulb-outline",
+    config: { addon: "mock_light" } },
+  mock_heat: { url_path: "mock_heat", title: "Heizung App",
+    component_name: "app", icon: "mdi:home-thermometer-outline",
+    config: { addon: "mock_heat" } },
+  mock_music: { url_path: "mock_music", title: "Musik App",
+    component_name: "app", icon: "mdi:speaker",
+    config: { addon: "mock_music" } },
+};
+
+function discoverPanels() {
+  let win = window;
+  for (let depth = 0; depth < 5; depth += 1) {
+    try {
+      const panels = win.document
+        .querySelector("home-assistant")?.hass?.panels;
+      if (panels) return { win, panels };
+    } catch { return null; }
+    if (win.parent === win) break;
+    win = win.parent;
+  }
+  return null;
+}
+
+function usePanels(mock) {
+  const [panels, setPanels] = useState(mock ? MOCK_PANELS : {});
+  useEffect(() => {
+    if (!mock) setPanels(discoverPanels()?.panels || {});
+  }, [mock]);
+  return panels;
+}
+
+function openPanel(link, mock, showToast) {
+  if (mock) { showToast("Nur in Home Assistant verfügbar"); return; }
+  const found = discoverPanels();
+  const exists = appPanels(found?.panels).some((p) => p.path === link.path);
+  if (!found || !exists) { showToast(`${link.title} nicht gefunden`); return; }
+  const { win } = found;
+  try {
+    win.history.pushState({ from: win.location.pathname }, "",
+                          `/${link.path}`);
+    const event = new win.Event("location-changed",
+      { bubbles: true, composed: true });
+    event.detail = {};
+    win.dispatchEvent(event);
+  } catch {
+    win.location.assign(`/${link.path}`);
+  }
+}
+
+function Overview({ state, go, act, toast, showToast }) {
+  const panels = usePanels(state.mock);
+  const appLinks = state.settings.app_links
+    ? selectedAppLinks(panels, state.app_links) : [];
   const [sheet, setSheet] = useState(false);
   useSnapshotPreload(state.cameras);
   const [h1, h2] = headline(state);
@@ -390,8 +458,27 @@ function Overview({ state, go, act, toast }) {
           )}
         </>);
       })()}
-      {state.waste && (
-        <footer><span>{`${state.waste.label} · ${state.waste.in_days === 1 ? "morgen" : `in ${state.waste.in_days} Tg.`}`}</span><span /></footer>
+      {(() => {
+        const waste = wasteSlot(state);
+        return waste && (
+          <div className="rows waste-slot">
+            <Row icon="bin" title={waste.title} sub={waste.sub}
+              cls={waste.urgent ? "warn" : ""} />
+          </div>
+        );
+      })()}
+      {appLinks.length > 0 && (
+        <nav className="more-links" aria-label="Mehr steuern">
+          <div className="more-cap">Mehr steuern</div>
+          {appLinks.map((link) => (
+            <button key={link.path} className="more-row"
+              onClick={() => openPanel(link, state.mock, showToast)}>
+              <span className="ic"><Icon n={link.icon} /></span>
+              <b>{link.title}</b><span className="more-sub">{link.sub}</span>
+              <span className="chev">›</span>
+            </button>
+          ))}
+        </nav>
       )}
       {toast}
     </>
@@ -577,11 +664,54 @@ function Arrive({ state, home, act }) {
   );
 }
 
+// One app-link entry in the iOS-style settings list: fixed app
+// name, editable short description, red minus deletes the entry.
+function AppLinkEntry({ link, panel, onSave, onRemove }) {
+  const [sub, setSub] = useState(link.sub || "");
+  useEffect(() => { setSub(link.sub || ""); }, [link.path, link.sub]);
+  const save = () => {
+    if (sub.trim() !== (link.sub || ""))
+      onSave({ ...link, title: panel.title, sub: sub.trim() });
+  };
+  return (
+    <div className="row app-link-row">
+      <div className="ic"><Icon n={panel.icon} /></div>
+      <b className="app-link-name">{panel.title}</b>
+      <input className="app-link-sub" value={sub} maxLength={48}
+        placeholder="App öffnen" aria-label={`Beschreibung ${panel.title}`}
+        onChange={(e) => setSub(e.target.value)} onBlur={save}
+        onKeyDown={(e) => e.key === "Enter" && e.target.blur()} />
+      <button className="list-btn minus" onClick={onRemove}
+        aria-label={`${panel.title} entfernen`}><Icon n="minus" /></button>
+    </div>
+  );
+}
+
 function Settings({ state, home, post }) {
   const s = state.settings;
+  const panels = usePanels(state.mock);
+  const available = appPanels(panels);
+  const selected = (state.app_links || []).slice(0, MAX_APP_LINKS);
+  const [picker, setPicker] = useState(false);
   const toggle = (key) => post("api/settings",
     { settings: { [key]: !s[key] } },
     (prev) => ({ ...prev, settings: { ...prev.settings, [key]: !s[key] } }));
+  const saveLinks = (links) => post("api/settings",
+    { settings: {}, app_links: links },
+    (prev) => ({ ...prev, app_links: links }));
+  const addLink = (panel) => {
+    if (selected.length < MAX_APP_LINKS
+        && !selected.some((l) => l.path === panel.path))
+      saveLinks([...selected,
+        { path: panel.path, title: panel.title, sub: panel.sub }]);
+    setPicker(false);
+  };
+  const removeLink = (path) =>
+    saveLinks(selected.filter((l) => l.path !== path));
+  const panelFor = (link) => available.find((p) => p.path === link.path)
+    || { path: link.path, title: link.title || link.path,
+         sub: "App öffnen", icon: "app" };
+  const choices = unselectedAppPanels(panels, selected);
   const rows = [
     ["leave", "Verlassen", "Alarm scharf, Licht aus, Heizung 20°", "leave_alarm"],
     ["moon", "Nacht", "Alarm Zuhause, Licht aus", "night_alarm"],
@@ -590,7 +720,7 @@ function Settings({ state, home, post }) {
   const exc = [
     ["bell", "Ring-Bewegung", "Bewegung an Zaun und Tür", "exc_motion"],
     ["win", "Offene Türen und Fenster", "Nach 15 Minuten", "exc_contacts"],
-    ["bin", "Müll morgen", "Abholung am nächsten Tag", "exc_waste"],
+    ["bin", "Papier / Müll", "Eigener Slot unter Ausnahmen", "exc_waste"],
   ];
   return (
     <>
@@ -603,15 +733,57 @@ function Settings({ state, home, post }) {
               right={<Toggle on={s[key]} />} onClick={() => toggle(key)} />
           ))}
         </div>
-        <h2>Ausnahmen zeigen</h2>
+        <h2>Ausnahmen & Abholung</h2>
         <div className="rows">
           {exc.map(([icon, title, sub, key]) => (
             <Row key={key} icon={icon} title={title} sub={sub}
               right={<Toggle on={s[key]} />} onClick={() => toggle(key)} />
           ))}
         </div>
+        <h2>App-Links</h2>
+        <div className="rows">
+          <Row icon="app" title="App-Links" sub="Auf Home anzeigen"
+            right={<Toggle on={s.app_links} />}
+            onClick={() => toggle("app_links")} />
+          {s.app_links && selected.map((link) => (
+            <AppLinkEntry key={link.path} link={link}
+              panel={panelFor(link)}
+              onSave={(edited) => saveLinks(selected.map(
+                (l) => (l.path === edited.path ? edited : l)))}
+              onRemove={() => removeLink(link.path)} />
+          ))}
+          {s.app_links && selected.length < MAX_APP_LINKS && (
+            <button className="row app-link-add"
+              onClick={() => setPicker(true)}>
+              <span className="list-btn plus"><Icon n="plus" /></span>
+              <b>App hinzufügen</b>
+            </button>
+          )}
+        </div>
+        {picker && (
+          <div className="sheet-backdrop" onClick={() => setPicker(false)}>
+            <div className="sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-head"><b>App auswählen</b>
+                <button className="circle" aria-label="Schließen"
+                  onClick={() => setPicker(false)}><Icon n="x" /></button></div>
+              <div className="rows" style={{ marginTop: 16 }}>
+                {choices.length === 0 && (
+                  <Row icon="app" title="Keine weiteren Apps"
+                    sub="In Home Assistant als Panel anzeigen" />
+                )}
+                {choices.map((panel) => (
+                  <Row key={panel.path} icon={panel.icon} cls="picker-row"
+                    title={panel.title} sub="Hinzufügen"
+                    right={<span className="list-btn plus">
+                      <Icon n="plus" /></span>}
+                    onClick={() => addLink(panel)} />
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.3</span></footer>
+      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.4</span></footer>
     </>
   );
 }

@@ -15,7 +15,7 @@ is Apple Home / the HA dashboard, explicitly not Casa. Deep
 control lives in Climara and Huely; Casa coordinates the house
 mode across alarm, lights and heating.
 
-## Screens (optimized 0.2.3)
+## Screens (optimized 0.2.4)
 
 1. **Zuhause** — "Alles in Ordnung. Du bist zu Hause." Presence
    pills, actions Verlassen (primary) / Alarm / Alles aus /
@@ -25,8 +25,9 @@ mode across alarm, lights and heating.
 3. **Nacht** — "Gute Nacht. Haus ist ruhig." Alarm Zuhause,
    Aufstehen primary.
 4. **Ausnahmen** — "Zwei Dinge brauchen dich." Exception rows
-   (Ring motion, open window, waste tomorrow) replace the calm
-   line; Verlassen warns when a contact is open.
+   (Ring motion, open window) replace the calm line; Verlassen
+   warns when a contact is open. Waste (Papier) sits in its own
+   slot directly under the exceptions.
 5. **Alarm** — mode segment Aus/Zuhause/Abwesend, all door/window
    contacts, keypad motion, siren + chirps toggles.
 6. **Kameras** — camera grid, last-event snapshot, BEWEGUNG
@@ -38,8 +39,8 @@ mode across alarm, lights and heating.
    derived live; "Trotzdem verlassen" or fix first.
 9. **Ankommen** — what was done (alarm off, lights, heating
    schedule, contacts), one "Zuhause" button.
-10. **Einstellungen** — persons, house-mode behaviour toggles,
-    which exceptions show.
+10. **Einstellungen** — house-mode behaviour toggles, which
+    exceptions show, app links last.
 11. **Ausnahme-Detail** — snapshot + time, open camera, erledigt,
     1 Std. stumm.
 
@@ -79,7 +80,29 @@ mode across alarm, lights and heating.
   step (Verlassen at home, Ankommen away, Aufstehen at night).
 - Rows: grouped card, 15 px, icon circle, title + sub, state or
   chevron right. Warn = orange tint, alert = red, ok = green.
-- Footer: only waste when due, 12 px grey; weather moved into
+- Footer rows "Mehr steuern" (0.2.4, variant C): a generic
+  app-link slot at the bottom of Home in every mode — deep
+  control stays in other apps, Casa only links there. Nothing
+  app-specific is hardcoded. Settings (last section) is an
+  iOS-style list: one toggle row, off means that row only; on
+  shows the chosen entries plus a green plus row ("App
+  hinzufügen") that opens a picker sheet with the existing HA
+  app panels not yet chosen (discovered from `hass.panels` in
+  the parent frame, Casa itself excluded). Max two entries
+  (Home never scrolls, exceptions included), so the plus row
+  disappears at two. Each entry shows the fixed app name (the
+  panel title, never editable), an editable short description
+  (default "App öffnen") and a red minus that deletes it.
+  Navigation is pushState + `location-changed` on the main
+  window, the frontend's own mechanism, without extra
+  Supervisor permissions. Selected app gone = no row.
+- Waste slot: Papier/waste has its own compact row directly
+  under the exceptions (under the actions when there are none)
+  — a household appointment, never an exception hint and never
+  a tiny footer footnote. "Abholung heute/morgen/in X Tagen",
+  orange icon when due today or tomorrow. The app links stay
+  the footer below it.
+- Footer: the app links; weather moved into
   the meta line on top (0.2.1 variant A). Weather is German;
   HA's English condition enums never reach the UI, unknown
   conditions are omitted. There is no calm "Keine Ausnahmen …"
@@ -87,8 +110,9 @@ mode across alarm, lights and heating.
   exceptions (or an open contact below the exception
   threshold); when all is calm the headline already said so.
 - **No scrolling** on overview/detail at 390×844; whitespace is
-  intentional — nothing to do means nothing to show. Weather and
-  waste live in the footer, not as cards.
+  intentional — nothing to do means nothing to show. Weather
+  lives in the meta line, waste in its own slot, app links in
+  the footer.
 - German UI, no i18n. Numbers German format (22,0°).
 
 ## Semantics
@@ -140,7 +164,8 @@ mode across alarm, lights and heating.
   "Braucht dich" = open contact over threshold, alarm triggered/
   unavailable, motion while away or at night. "Hinweis" = motion
   at home (someone walked past the house — information, not a
-  task) and waste tomorrow. Only Braucht dich changes the
+  task). Waste is not an exception at all (own slot, above).
+  Only Braucht dich changes the
   headline. The overview never shows the list itself (it clipped
   on the non-scrolling home screen): one compact summary row —
   worst item plus count — opens a sheet with the full list
@@ -180,4 +205,5 @@ placeholder until they fade in (0.1.2).
   (only dashboards can); a fullscreen dashboard wrapper or a
   custom panel would be needed — undecided, not faked.
 
+- 0.2.4: generic "Mehr steuern" app-link slot, max 2 existing HA apps, iOS-style settings list (toggle, plus picker, minus delete, fixed app name, editable description); Papier/waste own slot under exceptions, links footer.
 - 0.2.3: Ankommen one tap, exception direct detail/camera, Aufstehen primary at night, cameras header only, settings without persons, alarm mode Home only, camera labels without Live-Ansicht, Live erneut only on failure.

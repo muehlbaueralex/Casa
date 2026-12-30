@@ -180,7 +180,7 @@ def test_exception_severity_motion_home_hint_away_needs():
         main.app_state["mode"] = "home"
 
 
-def test_exception_severity_contact_needs_waste_hint_alarm_needs():
+def test_exception_severity_contact_needs_alarm_needs_waste_own_slot():
     raw = main._mock_raw()
     raw["contacts"][1].update(open=True, since=main._iso(25))
     raw["waste"] = {"label": "Papier", "in_days": 1}
@@ -188,5 +188,21 @@ def test_exception_severity_contact_needs_waste_hint_alarm_needs():
     by_kind = {e["kind"]: e["severity"]
                for e in main.derive(raw)["exceptions"]}
     assert by_kind["contact"] == "needs"
-    assert by_kind["waste"] == "hint"
+    assert "waste" not in by_kind  # Papier: own slot, no exception
     assert by_kind["alarm"] == "needs"
+
+
+def test_app_links_generic_max_and_editable():
+    from casa.app.main import clean_app_links
+    links = clean_app_links([
+        {"path": "a1_light", "title": "Licht", "sub": "Räume steuern"},
+        {"path": "/b2_heat/", "title": "", "sub": ""},
+        {"path": "c3_music", "title": "Musik", "sub": "x"},
+        {"path": "a1_light", "title": "Doppelt", "sub": ""},
+        {"path": "bad path", "title": "Nein", "sub": ""},
+    ])
+    assert links == [
+        {"path": "a1_light", "title": "Licht", "sub": "Räume steuern"},
+        {"path": "b2_heat", "title": "b2_heat", "sub": ""},
+    ]
+    assert clean_app_links(None) == []

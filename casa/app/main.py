@@ -42,8 +42,10 @@ DEFAULT_SETTINGS = {
     "night_alarm": True, "night_lights": True,
     "arrive_alarm": True, "arrive_lights": True,
     "exc_motion": True, "exc_contacts": True, "exc_waste": True,
+    "app_links": True,
 }
 MODES = ("home", "away", "night")
+MAX_APP_LINKS = 2  # footer rows; Home never scrolls, exceptions included
 
 
 def load_options() -> dict[str, Any]:
@@ -61,9 +63,36 @@ MOCK_SCENARIO = os.getenv("MOCK_SCENARIO", "home")
 app_state: dict[str, Any] = {
     "mode": "home", "mode_since": None,
     "settings": dict(DEFAULT_SETTINGS),
+    "app_links": [],
     "dismissed": {}, "snoozed_until": None,
 }
 _lock = asyncio.Lock()
+
+
+def clean_app_links(value: Any) -> list[dict[str, str]]:
+    """Generic app-link slot: max MAX_APP_LINKS existing HA app
+    panels, chosen in Settings. The stored title is the panel
+    title (fixed app name); only the short description is
+    editable.
+    Nothing app-specific is hardcoded here."""
+    if not isinstance(value, list):
+        return []
+    links, seen = [], set()
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("path") or "").strip().strip("/")
+        if not path or path in seen or "/" in path or " " in path:
+            continue
+        seen.add(path)
+        links.append({
+            "path": path[:80],
+            "title": str(item.get("title") or path)[:32],
+            "sub": str(item.get("sub") or "")[:48],
+        })
+        if len(links) >= MAX_APP_LINKS:
+            break
+    return links
 
 
 def load_state() -> None:
@@ -78,6 +107,7 @@ def load_state() -> None:
         for key in DEFAULT_SETTINGS:
             if isinstance(saved["settings"].get(key), bool):
                 app_state["settings"][key] = saved["settings"][key]
+    app_state["app_links"] = clean_app_links(saved.get("app_links"))
     if isinstance(saved.get("dismissed"), dict):
         app_state["dismissed"] = saved["dismissed"]
     app_state["snoozed_until"] = saved.get("snoozed_until")
@@ -161,6 +191,12 @@ def _mock_raw() -> dict:
 
 
 mock_raw = _mock_raw()
+if MOCK and not app_state["app_links"]:
+    # Generic mock examples only; live selection is the user's.
+    app_state["app_links"] = [
+        {"path": "mock_light", "title": "Licht App", "sub": "Räume steuern"},
+        {"path": "mock_heat", "title": "Heizung App", "sub": "Temperaturen"},
+    ]
 if MOCK and MOCK_SCENARIO in ("away", "night"):
     app_state["mode"] = MOCK_SCENARIO
     app_state["mode_since"] = _iso(420 if MOCK_SCENARIO == "away" else 100)
@@ -504,11 +540,9 @@ def derive(raw: dict) -> dict:
                      else "Alarm nicht verfügbar",
             "sub": alarm.get("name", "Alarm"), "at": alarm.get("since"),
             "severity": "needs"})
+    # Waste (Papier) is not an exception: Home shows it in its own
+    # slot under the exceptions, app links stay the footer.
     waste = raw.get("waste")
-    if settings["exc_waste"] and waste and waste.get("in_days") == 1:
-        exceptions.append({"id": "waste", "kind": "waste",
-                           "title": f"{waste['label']} morgen",
-                           "sub": "Abholung", "at": None, "severity": "hint"})
     suggestion = None
     if mode == "away" and any(p["home"] for p in persons):
         suggestion = "arrive"
@@ -524,6 +558,7 @@ def derive(raw: dict) -> dict:
         "waste": waste, "siren": raw.get("siren"),
         "chirps": raw.get("chirps"), "settings": settings,
         "exceptions": exceptions, "suggestion": suggestion,
+        "app_links": app_state["app_links"],
         "mock": MOCK,
     }
 
@@ -751,8 +786,15 @@ class AlarmIn(BaseModel):
     code: str | None = None
 
 
+class AppLinkIn(BaseModel):
+    path: str
+    title: str = ""
+    sub: str = ""
+
+
 class SettingsIn(BaseModel):
-    settings: dict[str, bool]
+    settings: dict[str, bool] = {}
+    app_links: list[AppLinkIn] | None = None
 
 
 class ExceptionIn(BaseModel):
@@ -906,6 +948,9 @@ async def post_settings(body: SettingsIn):
         for key, value in body.settings.items():
             if key in DEFAULT_SETTINGS:
                 app_state["settings"][key] = bool(value)
+        if body.app_links is not None:
+            app_state["app_links"] = clean_app_links(
+                [link.model_dump() for link in body.app_links])
         save_state()
     schedule_flush()
     await store.refresh(force=True)
