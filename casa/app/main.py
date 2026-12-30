@@ -123,10 +123,10 @@ def _mock_raw() -> dict:
             {"entity_id": "binary_sensor.front_door", "name": "Eingangstür",
              "kind": "door", "open": False, "since": _iso(180)},
             {"entity_id": "binary_sensor.terrace_door", "name": "Terrassentür",
-             "kind": "door", "open": False, "since": _iso(180)},
+             "kind": "door", "open": exc, "since": _iso(25 if exc else 180)},
             {"entity_id": "binary_sensor.kitchen_window",
-             "name": "Küchenfenster", "kind": "window", "open": exc,
-             "since": _iso(25 if exc else 180)},
+             "name": "Küchenfenster", "kind": "window", "open": False,
+             "since": _iso(180)},
             {"entity_id": "binary_sensor.bath_window", "name": "Gäste-WC",
              "kind": "window", "open": False, "since": _iso(180)},
         ],
@@ -301,6 +301,9 @@ async def run_plan(plan: list[dict]) -> list[str]:
 def _mock_service(domain: str, service: str, data: dict) -> None:
     ids = data.get("entity_id", [])
     if domain == "alarm_control_panel" and mock_raw["alarm"]:
+        if service != "alarm_disarm" and any(
+                c["open"] for c in mock_raw["contacts"]):
+            return  # Ring-like rejection: open contact, state returns
         mock_raw["alarm"]["state"] = {
             "alarm_arm_away": "armed_away", "alarm_arm_home": "armed_home",
             "alarm_disarm": "disarmed"}.get(service, mock_raw["alarm"]["state"])
@@ -426,8 +429,11 @@ def derive(raw: dict) -> dict:
                 exceptions.append({
                     "id": f"contact:{contact['entity_id']}",
                     "kind": "contact",
+                    "contact_kind": contact.get("kind", "window"),
                     "title": f"{contact['name']} offen",
-                    "sub": "Kontakt", "at": contact["since"]})
+                    "sub": "Türkontakt" if contact.get("kind") == "door"
+                           else "Fensterkontakt",
+                    "at": contact["since"]})
     waste = raw.get("waste")
     if settings["exc_waste"] and waste and waste.get("in_days") == 1:
         exceptions.append({"id": "waste", "kind": "waste",
@@ -443,6 +449,7 @@ def derive(raw: dict) -> dict:
         "keypad_motion": raw.get("keypad_motion", False),
         "cameras": raw.get("cameras", []),
         "lights_on": raw.get("lights_on", 0),
+        "lights_total": len(raw.get("light_ids", [])),
         "temp": raw.get("temp"), "weather": raw.get("weather"),
         "waste": waste, "siren": raw.get("siren"),
         "chirps": raw.get("chirps"), "settings": settings,
@@ -730,6 +737,10 @@ def _mode_plan(action: str, raw: dict, code: str | None) -> list[dict]:
                      for eid in raw.get("light_ids", [])[:2]]
     elif action == "all_off":
         lights_off()
+    elif action == "all_on":
+        plan += [{"domain": "light", "service": "turn_on",
+                  "entity_id": eid, "data": {}}
+                 for eid in raw.get("light_ids", [])]
     helper = raw.get("mode_helper")
     target = {"leave": "Abwesend", "night": "Nacht",
               "arrive": "Zuhause", "wake": "Zuhause"}.get(action)
@@ -747,7 +758,7 @@ def _mode_plan(action: str, raw: dict, code: str | None) -> list[dict]:
 async def post_action(body: ActionIn):
     targets = {"leave": "away", "night": "night",
                "arrive": "home", "wake": "home"}
-    if body.action not in (*targets, "all_off"):
+    if body.action not in (*targets, "all_off", "all_on"):
         raise HTTPException(400, "Unbekannte Aktion")
     await store.refresh()
     failures = await run_plan(_mode_plan(body.action, store.raw, body.code))
@@ -759,6 +770,25 @@ async def post_action(body: ActionIn):
     await store.refresh(force=True)
     return {"ok": not failures, "failures": failures,
             "state": dict(store.state, live=store.live)}
+
+
+def alarm_reject_reason(raw: dict, requested: str) -> str | None:
+    """Why the panel did not take the requested state, if it didn't."""
+    alarm = raw.get("alarm") or {}
+    current = alarm.get("state")
+    if not current or current == requested \
+            or current in ("arming", "pending"):
+        return None
+    open_names = [c["name"] for c in raw.get("contacts", []) if c["open"]]
+    if open_names:
+        reason = f"{', '.join(open_names)} offen"
+    elif alarm.get("code_required"):
+        reason = "Code erforderlich"
+    else:
+        reason = "Anlage hat abgelehnt, Status in Ring prüfen"
+    label = {"disarmed": "Aus", "armed_home": "Scharf",
+             "armed_away": "Scharf"}.get(current, current)
+    return f"Alarm bleibt {label}: {reason}"
 
 
 @app.post("/api/alarm")
@@ -777,6 +807,10 @@ async def post_alarm(body: AlarmIn):
                                 "entity_id": alarm["entity_id"],
                                 "data": data}])
     await store.refresh(force=True)
+    if not failures:
+        reason = alarm_reject_reason(store.raw, body.mode)
+        if reason:
+            failures = [reason]
     return {"ok": not failures, "failures": failures,
             "state": dict(store.state, live=store.live)}
 

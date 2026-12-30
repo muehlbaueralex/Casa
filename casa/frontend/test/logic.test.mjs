@@ -36,3 +36,34 @@ test("checklist flags open contacts", () => {
   assert.equal(rows[0].state, "Offen");
   assert.match(rows[0].title, /Küchenfenster/);
 });
+
+import { alarmRejectToast, lightsAction, openLabel }
+  from "../src/logic.js";
+
+test("open door is named, checklist says Tür not Fenster", () => {
+  const state = { mode: "home", persons: [{ home: true }], exceptions: [],
+    contacts: [{ name: "Terrassentür", kind: "door", open: true }],
+    lights_on: 1 };
+  assert.equal(openLabel(state), "Terrassentür offen");
+  assert.deepEqual(headline(state),
+    ["Terrassentür ist offen.", "Bitte schließen."]);
+  const rows = checklist(state);
+  assert.equal(rows[0].icon, "door");
+  assert.match(rows[0].sub, /^Tür /);
+});
+
+test("lights action toggles with count", () => {
+  assert.deepEqual(lightsAction({ lights_on: 3, lights_total: 6 }),
+    { title: "Alles aus", action: "all_off", sub: "3 von 6 Lampen an" });
+  assert.deepEqual(lightsAction({ lights_on: 0, lights_total: 6 }),
+    { title: "Alles an", action: "all_on", sub: "Alle 6 Lampen aus" });
+});
+
+test("alarm rejection toast names reason", () => {
+  const state = { alarm: { state: "disarmed" },
+    contacts: [{ name: "Terrassentür", kind: "door", open: true }] };
+  assert.equal(alarmRejectToast(state, "armed_away"),
+    "Alarm bleibt Aus: Terrassentür offen");
+  assert.equal(alarmRejectToast(
+    { alarm: { state: "armed_away" }, contacts: [] }, "armed_away"), "");
+});

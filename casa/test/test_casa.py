@@ -97,3 +97,30 @@ def test_ws_relevance():
 
 def test_backoff_capped():
     assert main.backoff_delay(20, 1.0) <= 30.0
+
+
+def test_lights_total_and_all_on_plan():
+    raw = main._mock_raw()
+    assert main.derive(raw)["lights_total"] == len(raw["light_ids"])
+    plan = main._mode_plan("all_on", raw, None)
+    assert plan
+    assert all(p["service"] == "turn_on" for p in plan)
+
+
+def test_alarm_reject_reason_open_door():
+    raw = main._mock_raw()
+    raw["contacts"][1]["open"] = True
+    assert main.alarm_reject_reason(raw, "armed_away") == \
+        "Alarm bleibt Aus: Terrassentür offen"
+    raw["alarm"]["state"] = "armed_away"
+    assert main.alarm_reject_reason(raw, "armed_away") is None
+
+
+def test_contact_exception_kind():
+    raw = main._mock_raw()
+    raw["contacts"][1]["open"] = True
+    raw["contacts"][1]["since"] = main._iso(25)
+    exc = [e for e in main.derive(raw)["exceptions"]
+           if e["kind"] == "contact"]
+    assert exc[0]["contact_kind"] == "door"
+    assert exc[0]["sub"] == "Türkontakt"

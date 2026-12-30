@@ -26,8 +26,54 @@ export const alarmLabel = (state) => ({
   arming: "Wird scharf", pending: "Wird scharf",
 }[state] || "Status unbekannt");
 
+export const openContacts = (state) =>
+  (state.contacts || []).filter((c) => c.open);
+
+export const contactKind = (c) => (c?.kind === "door" ? "Tür" : "Fenster");
+
+export function openLabel(state) {
+  const open = openContacts(state);
+  if (!open.length) return "";
+  return open.length === 1
+    ? `${open[0].name} offen`
+    : `${open.length} Kontakte offen`;
+}
+
+export function lightsAction(state) {
+  const on = state.lights_on || 0;
+  const total = state.lights_total ?? on;
+  const lamp = (n) => (n === 1 ? "Lampe" : "Lampen");
+  return on > 0
+    ? { title: "Alles aus", action: "all_off",
+        sub: total > on ? `${on} von ${total} ${lamp(total)} an`
+                        : `${on} ${lamp(on)} an` }
+    : { title: "Alles an", action: "all_on",
+        sub: total ? `Alle ${total} ${lamp(total)} aus` : "Keine Lampen" };
+}
+
+export function alarmRejectToast(state, requested, failures = []) {
+  if (failures.length)
+    return failures[0].startsWith("Alarm bleibt")
+      ? failures[0] : `Alarm nicht übernommen: ${failures[0]}`;
+  const current = state.alarm?.state;
+  if (!current || current === requested
+      || ["arming", "pending"].includes(current)) return "";
+  const open = openContacts(state);
+  const reason = open.length
+    ? `${open.map((c) => c.name).join(", ")} offen`
+    : state.alarm?.code_required
+      ? "Code erforderlich"
+      : "Anlage hat abgelehnt, Status in Ring prüfen";
+  return `Alarm bleibt ${alarmLabel(current).split(" · ")[0]}: ${reason}`;
+}
+
 export function headline(state) {
   const exc = state.exceptions?.length || 0;
+  const open = openContacts(state);
+  if (open.length && state.mode === "home" && !exc)
+    return open.length === 1
+      ? [`${open[0].name} ist offen.`, "Bitte schließen."]
+      : [`${open.length} Kontakte sind offen.`, "Bitte schließen."];
   if (exc > 0 && state.mode === "home")
     return exc === 1
       ? ["Eine Sache", "braucht dich."]
@@ -50,16 +96,21 @@ export function subline(state) {
   if (temp) parts.push(temp);
   parts.push(state.lights_on > 0
     ? `${state.lights_on} Lampen an` : "Alle Lampen aus");
+  const open = openLabel(state);
+  if (open) parts.push(open);
   return parts.join(" · ");
 }
 
 export function checklist(state) {
   const open = (state.contacts || []).filter((c) => c.open);
   return [
-    { icon: "win", title: open.length
+    { icon: open[0]?.kind === "door" ? "door" : "win",
+      title: open.length
         ? open.map((c) => `${c.name} offen`).join(", ")
         : "Fenster und Türen",
-      sub: open.length ? "Vor dem Verlassen schließen" : "Alle geschlossen",
+      sub: open.length
+        ? `${open.map(contactKind).join(" und ")} vor dem Verlassen schließen`
+        : "Alle geschlossen",
       state: open.length ? "Offen" : "Zu", cls: open.length ? "warn" : "ok" },
     { icon: "bulb", title: "Licht",
       sub: state.lights_on > 0

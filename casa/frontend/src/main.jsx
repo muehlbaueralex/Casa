@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
-import { agoLabel, alarmLabel, checklist, fmtTemp, headline,
+import { agoLabel, alarmLabel, alarmRejectToast, checklist, contactKind,
+         fmtTemp, headline, lightsAction, openContacts, openLabel,
          pollInterval, subline, timeLabel } from "./logic.js";
 
 const I = {
@@ -157,29 +158,33 @@ const Persons = ({ persons }) => (
 
 function Overview({ state, go, act, toast }) {
   const [h1, h2] = headline(state);
-  const open = state.contacts.filter((c) => c.open);
+  const open = openContacts(state);
+  const lights = lightsAction(state);
+  const lightsBtn = ["bulb", lights.title, lights.sub, "",
+    () => act(lights.action)];
   const modeLabel = { home: "Zuhause", away: "Abwesend", night: "Nacht" }[state.mode];
   const actions = state.mode === "away" ? [
     ["home", "Ankommen", "Alarm aus, Licht an", "primary", () => go("arrive")],
     ["shield", "Alarm", alarmLabel(state.alarm?.state), "active", () => go("alarm")],
     ["cam", "Kameras", `${state.cameras.length} Kameras`, "", () => go("cameras")],
-    ["bulb", "Alles aus", state.lights_on ? `${state.lights_on} Lampen an` : "Bereits aus", "",
-      () => act("all_off")],
+    lightsBtn,
   ] : state.mode === "night" ? [
     ["moon", "Nacht", `Aktiv seit ${timeLabel(state.mode_since)}`, "active", () => {}],
     ["shield", "Alarm", alarmLabel(state.alarm?.state), "active", () => go("alarm")],
-    ["bulb", "Alles aus", state.lights_on ? `${state.lights_on} Lampen an` : "Bereits aus", "",
-      () => act("all_off")],
+    lightsBtn,
     ["home", "Aufstehen", "Alarm aus, Heizung an", "primary", () => act("wake")],
   ] : [
-    ["leave", "Verlassen", open.length ? "Erst Fenster schließen" : "Alarm scharf, alles aus",
+    ["leave", "Verlassen", open.length
+        ? `Erst ${open.map((c) => c.name).join(", ")} schließen`
+        : "Alarm scharf, alles aus",
       "primary", () => go("leave")],
     ["shield", "Alarm", alarmLabel(state.alarm?.state), "", () => go("alarm")],
-    ["bulb", "Alles aus", state.lights_on ? `${state.lights_on} Lampen an` : "Bereits aus", "",
-      () => act("all_off")],
+    lightsBtn,
     ["moon", "Nacht", "Alarm Zuhause", "", () => act("night")],
   ];
-  const excIcon = { motion: "bell", contact: "win", waste: "bin" };
+  const excIcon = (e) => e.kind === "contact"
+    ? (e.contact_kind === "door" ? "door" : "win")
+    : { motion: "bell", waste: "bin" }[e.kind] || "bell";
   return (
     <>
       <header><div className="name">Casa</div>
@@ -209,7 +214,7 @@ function Overview({ state, go, act, toast }) {
       {state.exceptions.length ? (
         <div className="rows exc-scroll">
           {state.exceptions.map((e) => (
-            <Row key={e.id} icon={excIcon[e.kind] || "bell"} title={e.title}
+            <Row key={e.id} icon={excIcon(e)} title={e.title}
               cls={e.kind === "motion" ? "alert" : e.kind === "contact" ? "warn" : ""}
               sub={`${e.sub}${e.at ? ` · ${agoLabel(e.at)}` : ""}`}
               right={<div className="chev">›</div>}
@@ -217,7 +222,9 @@ function Overview({ state, go, act, toast }) {
           ))}
         </div>
       ) : (
-        <div className="calm">Keine Ausnahmen. Türen und Fenster geschlossen.</div>
+        <div className={`calm ${open.length ? "warn" : ""}`}>{open.length
+          ? `${openLabel(state)}.`
+          : "Keine Ausnahmen. Türen und Fenster geschlossen."}</div>
       )}
       <footer>
         <span>{state.weather
@@ -232,11 +239,16 @@ function Overview({ state, go, act, toast }) {
   );
 }
 
-function Alarm({ state, go, post, toast }) {
+function Alarm({ state, go, post, toast, showToast }) {
   const alarm = state.alarm;
-  const setMode = (mode) => post("api/alarm", { mode }, (s) => ({
-    ...s, alarm: { ...s.alarm, state: mode },
-  }));
+  const setMode = async (mode) => {
+    const data = await post("api/alarm", { mode }, (s) => ({
+      ...s, alarm: { ...s.alarm, state: mode },
+    }));
+    const msg = alarmRejectToast(data.state || state, mode,
+                                 data.failures || []);
+    if (msg) showToast(msg);
+  };
   return (
     <>
       <NavBack title="Alarm" go={go} />
@@ -255,7 +267,7 @@ function Alarm({ state, go, post, toast }) {
       <div className="rows">
         {state.contacts.map((c) => (
           <Row key={c.entity_id} icon={c.kind === "door" ? "door" : "win"}
-            title={c.name} sub="Kontakt"
+            title={c.name} sub={`${contactKind(c)}kontakt`}
             right={<State cls={c.open ? "warn" : "ok"}>
               {c.open ? "Offen" : "Geschlossen"}</State>} />
         ))}
@@ -351,13 +363,14 @@ function CameraDetail({ state, cam, go }) {
 }
 
 function Leave({ state, go, act }) {
-  const open = state.contacts.filter((c) => c.open);
+  const open = openContacts(state);
+  const openNames = open.map((c) => c.name).join(", ");
   return (
     <>
       <NavX title="Verlassen" go={go} />
       <div className="big">{open.length ? "Fast bereit." : "Bereit."}<br />
         <span className="dim">{open.length
-          ? "Ein Fenster ist offen." : "Alles geprüft."}</span></div>
+          ? `${openNames} ist offen.` : "Alles geprüft."}</span></div>
       <h2>Checkliste</h2>
       <div className="rows">
         {checklist(state).map((row) => (
@@ -369,7 +382,7 @@ function Leave({ state, go, act }) {
         {open.length ? "Trotzdem verlassen" : "Verlassen"}</button>
       {open.length > 0 && (
         <button className="btn ghost" onClick={() => go("home")}>
-          Fenster erst schließen</button>
+          {openNames} erst schließen</button>
       )}
       <footer><span>{state.persons.filter((p) => p.home).length} zu Hause</span>
         <span /></footer>
@@ -416,7 +429,7 @@ function Settings({ state, go, post }) {
   ];
   const exc = [
     ["bell", "Ring-Bewegung", "Bewegung an Zaun und Tür", "exc_motion"],
-    ["win", "Offene Fenster", "Nach 15 Minuten", "exc_contacts"],
+    ["win", "Offene Türen und Fenster", "Nach 15 Minuten", "exc_contacts"],
     ["bin", "Müll morgen", "Abholung am nächsten Tag", "exc_waste"],
   ];
   return (
@@ -446,7 +459,7 @@ function Settings({ state, go, post }) {
           ))}
         </div>
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.1.0</span></footer>
+      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.1.1</span></footer>
     </>
   );
 }
@@ -496,7 +509,7 @@ function App() {
   const toast = toastText ? <div className="toast">{toastText}</div> : null;
   const showToast = (text) => {
     setToastText(text);
-    setTimeout(() => setToastText(""), 2600);
+    setTimeout(() => setToastText(""), 4200);
   };
   const act = async (action, next = null) => {
     const modes = { leave: "away", night: "night", arrive: "home", wake: "home" };
@@ -504,13 +517,14 @@ function App() {
       ...s, ...(modes[action] ? { mode: modes[action] } : {}),
       ...(action === "all_off" || action === "leave" || action === "night"
         ? { lights_on: 0 } : {}),
+      ...(action === "all_on" ? { lights_on: s.lights_total ?? s.lights_on } : {}),
     }));
     if (data.failures?.length) showToast(data.failures[0]);
     if (next) go(next);
   };
 
   if (!state) return <div className="app" />;
-  const props = { state, go, post, act, toast };
+  const props = { state, go, post, act, toast, showToast };
   return (
     <div className="app">
       {screen === "alarm" ? <Alarm {...props} />

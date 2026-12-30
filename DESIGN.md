@@ -84,7 +84,18 @@ mode across alarm, lights and heating.
   disarm without code when HA requires none. If a code is
   required, Casa asks instead of failing silently.
 - **Contacts** are `binary_sensor` door/window; open longer than
-  the settings threshold becomes an exception.
+  the settings threshold becomes an exception. An open contact is
+  named everywhere immediately (headline, subline, Verlassen,
+  checklist) with its real kind — a Terrassentür is a Tür, never
+  generically "Fenster". Status surfaces never claim closed
+  while a contact is open (0.1.1).
+- **Alles aus/an** is one contextual toggle: lights on → "Alles
+  aus" with count ("3 von 6 Lampen an"), all off → "Alles an"
+  ("Alle 6 Lampen aus") (0.1.1).
+- **Alarm rejection is never silent:** if the panel does not take
+  the requested state (or the call fails), a toast names the
+  reason — open contact by name, code required, or check Ring —
+  instead of the segment quietly springing back (0.1.1).
 - **Cameras** are `camera.*`; grid shows the last-event snapshot
   via backend proxy with its time. Detail tries the HA live
   stream with an honest loading state; talk is impossible via
