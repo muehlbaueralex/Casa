@@ -2,13 +2,15 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { actionSub, agoLabel, alarmDelayLeft, alarmLabel, alarmProgress,
-         alarmIntent, alarmRejectToast, alarmTarget, checklist, countdownLabel,
+         alarmIntent, alarmRejectToast, alarmTarget,
+         alarmTargetForAction, checklist,
+         countdownLabel,
          reconcileAlarmIntent,
-         contactKind, appPanels, exceptionSummary, headline, hintExceptions,
-         isStale, lightsAction, MAX_APP_LINKS, needsExceptions, livePill,
-         motionLabel, personsHome, primaryAction, selectedAppLinks, unselectedAppPanels,
-         updatesCount, openContacts, openLabel, wasteSlot,
-         navBack, navCurrent, navPush, pollInterval, subline, timeLabel,
+         contactKind, appPanels, hintExceptions,
+         homeView, isStale, MAX_APP_LINKS, needsExceptions, livePill,
+         motionLabel, personsHome, selectedAppLinks, unselectedAppPanels,
+         updatesCount, openContacts, openLabel,
+         navBack, navCurrent, navPush, pollInterval, timeLabel,
          } from "./logic.js";
 
 const I = {
@@ -427,46 +429,27 @@ function Overview({ state, go, act, toast, showToast, stale, lastSeen,
     const id = setInterval(() => setMinute((m) => m + 1), 30000);
     return () => clearInterval(id);
   }, []);
-  // Mock screenshots pin the clock (?hour=0.8); live uses now.
+  // Mock screenshots pin the time of day (?hour=0.8) on today's
+  // date, so mock timestamps (alarm since, motion) stay coherent;
+  // live uses now.
   const mockHour = state.mock
     ? Number(new URLSearchParams(location.search).get("hour")) : NaN;
-  const clock = Number.isFinite(mockHour) && mockHour >= 0
-    ? new Date(2026, 11, 30, Math.floor(mockHour),
-               Math.round((mockHour % 1) * 60)) : new Date();
-  const primary = primaryAction(state, clock);
+  const clock = new Date();
+  if (Number.isFinite(mockHour) && mockHour >= 0)
+    clock.setHours(Math.floor(mockHour),
+                   Math.round((mockHour % 1) * 60), 0, 0);
   useSnapshotPreload(state.cameras);
-  const [h1, h2] = headline(state);
-  const open = openContacts(state);
-  const lights = lightsAction(state);
-  const lightsBtn = ["bulb", lights.title, lights.sub, "",
-    () => act(lights.action)];
-  const actions = state.mode === "away" ? [
-    ["home", "Ankommen", actionSub(state, "arrive"), "primary", () => act("arrive")],
-    ["shield", "Alarm", alarmLabel(state.alarm),
-      state.alarm?.state?.startsWith("armed") ? "active"
-        : ["arming", "pending"].includes(state.alarm?.state)
-          ? "arming" : "", () => go("alarm")],
-    ["moon", "Nacht", actionSub(state, "night"), "", () => act("night")],
-    lightsBtn,
-  ] : state.mode === "night" ? [
-    ["home", "Aufstehen", actionSub(state, "wake"), "primary", () => act("wake")],
-    ["shield", "Alarm", alarmLabel(state.alarm),
-      state.alarm?.state?.startsWith("armed") ? "active"
-        : ["arming", "pending"].includes(state.alarm?.state)
-          ? "arming" : "", () => go("alarm")],
-    lightsBtn,
-    ["leave", "Verlassen", "Alarm scharf, alles aus", "", () => go("leave")],
-  ] : [
-    ["leave", "Verlassen", open.length
-        ? `Erst ${open.map((c) => c.name).join(", ")} schließen`
-        : actionSub(state, "leave"),
-      "primary", () => go("leave")],
-    ["shield", "Alarm", alarmLabel(state.alarm),
-      ["arming", "pending"].includes(state.alarm?.state) ? "arming" : "",
-      () => go("alarm")],
-    lightsBtn,
-    ["moon", "Nacht", actionSub(state, "night"), "", () => act("night")],
-  ];
+  // Home renders exactly the pure view model the state-matrix
+  // tests assert: HA inputs + clock in, headline/cards out.
+  const view = homeView(state, clock);
+  const [h1, h2] = view.headline;
+  const open = view.open;
+  const lightsActionKey = state.lights_on > 0 ? "all_off" : "all_on";
+  const cardClick = {
+    leave: () => go("leave"), arrive: () => act("arrive"),
+    wake: () => act("wake"), alarm: () => go("alarm"),
+    night: () => act("night"), lights: () => act(lightsActionKey),
+  };
   const excIcon = (e) => e.kind === "contact"
     ? (e.contact_kind === "door" ? "door" : "win")
     : { motion: "bell", waste: "bin" }[e.kind] || "bell";
@@ -496,36 +479,24 @@ function Overview({ state, go, act, toast, showToast, stale, lastSeen,
               Stand unbekannt{lastSeen
                 ? ` · zuletzt ${timeLabel(new Date(lastSeen).toISOString())}`
                 : ""} · Erneut verbinden</button>
-          : subline(state) && <div className="sub">{subline(state)}</div>}
+          : view.subline && <div className="sub">{view.subline}</div>}
         <Persons persons={state.persons} />
-        {state.suggestion === "arrive" && (
-          <button className="suggest" onClick={() => act("arrive")}>
-            <div><b>Ankommen?</b><span>Jemand ist zu Hause, Modus ist Abwesend</span></div>
-          </button>
-        )}
       </div>
       <div className="actions">
-        {actions.map(([icon, title, sub, cls, onClick]) => {
-          const key = { Verlassen: "leave", Ankommen: "arrive",
-            Aufstehen: "wake", Alarm: "alarm", Nacht: "night" }[title]
-            || "lights";
-          const finalCls = key === primary
-            ? `${cls.replace("primary", "").trim()} primary`.trim()
-            : cls.replace("primary", "").trim();
-          return (
-          <button key={title} className={`action ${finalCls}`} onClick={onClick}
-            disabled={stale && title !== "Alarm"}>
-            <div className="ic"><Icon n={icon} /></div>
-            <div><b>{title}</b><span>{sub}</span></div>
+        {view.cards.map((card) => (
+          <button key={card.key} className={`action ${card.className}`}
+            onClick={cardClick[card.key]}
+            disabled={stale && card.key !== "alarm"}>
+            <div className="ic"><Icon n={card.icon} /></div>
+            <div><b>{card.title}</b><span>{card.sub}</span></div>
           </button>
-          );
-        })}
+        ))}
       </div>
       {(() => {
         // Fit A (0.2.6): no captions on Home, exception/hint and
         // waste share one grouped list, app links are pills below.
-        const summary = exceptionSummary(state);
-        const waste = wasteSlot(state);
+        const summary = view.summary;
+        const waste = view.waste;
         if (!summary && !open.length && !waste) return null;
         const worst = summary?.worst;
         const title = worst ? worst.title : openLabel(state);
@@ -899,14 +870,11 @@ function Settings({ state, home, post }) {
   const choices = unselectedAppPanels(panels, selected);
   const groups = [
     ["Verlassen", [
-      ["shield", "Alarm", "Scharf · Abwesend", "leave_alarm"],
       ["bulb", "Licht", "Alles aus", "leave_lights"],
       ["thermo", "Heizung", "Abwesend 20,0°", "leave_heating"]]],
     ["Nacht", [
-      ["shield", "Alarm", "Scharf · Zuhause", "night_alarm"],
       ["bulb", "Licht", "Alles aus", "night_lights"]]],
-    ["Ankommen & Aufstehen", [
-      ["shield", "Alarm", "Aus", "arrive_alarm"],
+    ["Ankommen", [
       ["bulb", "Licht", "Nur bei Ankommen", "arrive_lights"]]],
   ];
   const exc = [
@@ -980,7 +948,7 @@ function Settings({ state, home, post }) {
           </div>
         )}
       </div>
-      <footer><span>Modus wird manuell gesetzt</span><span>Version 0.2.8</span></footer>
+      <footer><span>Status kommt aus Home Assistant</span><span>Version 0.2.11</span></footer>
     </>
   );
 }
@@ -1048,17 +1016,11 @@ function App() {
     showToast(msg || "Alarmstatus nicht bestätigt, bitte prüfen");
   };
   const act = async (action, next = null) => {
-    // No optimistic house mode: the mode (and its calm headline)
-    // only appears once the alarm really took the state. Lights
-    // still paint same-frame.
-    const alarmTargetFor = { leave: state.settings?.leave_alarm
-                               && "armed_away",
-                             night: state.settings?.night_alarm
-                               && "armed_home",
-                             arrive: state.settings?.arrive_alarm
-                               && "disarmed",
-                             wake: state.settings?.arrive_alarm
-                               && "disarmed" }[action] || null;
+    // No optimistic situation: Casa owns no house mode, the
+    // derived situation (and its calm headline) only changes
+    // once the alarm really took the state. Lights still paint
+    // same-frame. Already in the target state: no intent.
+    const alarmTargetFor = alarmTargetForAction(state, action);
     const data = await post("api/action", { action }, (s) => ({
       ...s,
       ...(action === "all_off" ? { lights_on: 0 } : {}),

@@ -1,26 +1,24 @@
 # Casa
 
-Minimal Home Assistant control center: house mode, presence,
-alarm, cameras and exceptions at a glance. Not another tile grid —
+Minimal Home Assistant control center: presence, alarm,
+cameras and exceptions at a glance. Not another tile grid —
 one status sentence, 3–4 actions, only what needs you.
 
 Casa is the third app next to Climara (climate) and Huely
 (lights). Deep control stays there; Casa coordinates the house:
 Verlassen arms the alarm, turns lights off and sets heating away;
-Ankommen and Nacht do the reverse. The house mode is set manually
-and shared with automations through an HA `input_select` helper
-when present; presence (WiFi trackers) is only a hint, because
-sleeping phones drop off WiFi.
+Ankommen and Nacht do the reverse. Casa keeps no house state of
+its own: the situation (home/away/night) is derived from the
+current HA alarm and person state plus the time of day, so a
+Ring schedule or automation changing the alarm is followed at
+once. Presence (WiFi trackers) is only a hint, because sleeping
+phones drop off WiFi.
 
 ## Install
 
 Add this repository in Home Assistant under
 Settings → Apps → App store → ⋮ → Repositories, then install Casa.
 It runs through Ingress in the sidebar; no open port.
-
-Optional but recommended: create an `input_select` helper named
-e.g. "Haus Modus" with options Zuhause / Abwesend / Nacht so
-automations and Casa share one mode state.
 
 ## Known limitations
 

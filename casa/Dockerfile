@@ -51,6 +51,6 @@ LABEL \
   io.hass.name="Casa" \
   io.hass.description="Minimal Home Assistant control center" \
   io.hass.type="app" \
-  io.hass.version="0.2.10" \
+  io.hass.version="0.2.11" \
   io.hass.arch="aarch64|amd64"
 EXPOSE 8099

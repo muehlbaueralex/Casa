@@ -47,7 +47,8 @@ export function alarmDelayLeft(alarm, now = Date.now()) {
   const delay = Number(alarm.delay);
   const since = Date.parse(alarm.since || "");
   if (Number.isFinite(delay) && delay > 0 && Number.isFinite(since))
-    return Math.max(0, Math.ceil(delay - (now - since) / 1000));
+    return Math.min(delay,
+      Math.max(0, Math.ceil(delay - (now - since) / 1000)));
   return null;
 }
 
@@ -78,6 +79,57 @@ export function alarmLabel(alarm, now = Date.now()) {
     disarming: "Wird deaktiviert",
   }[state] || "Status unbekannt";
 }
+
+// Home alarm card colour follows the panel state alone, never
+// the situation or the path that armed it (0.2.11): armed via
+// Nacht, Verlassen or the Alarm segment all read green on Home.
+export function alarmCardClass(alarm) {
+  const state = alarmState(alarm);
+  if (state?.startsWith("armed")) return "active";
+  if (["arming", "pending"].includes(state)) return "arming";
+  return "";
+}
+
+// Alarm intent a house action waits for. The alarm step is the
+// core of every action (no toggle): it is what makes the
+// derived situation change. Already in the target state means
+// no intent: no pulse, no waiting — the backend skips the
+// redundant call too.
+export function alarmTargetForAction(state, action) {
+  if (!state.alarm) return null;
+  const target = { leave: "armed_away", night: "armed_home",
+                   arrive: "disarmed", wake: "disarmed" }[action] || null;
+  return target && state.alarm.state !== target ? target : null;
+}
+
+// Stateless situation (0.2.11): Casa owns no house mode. The
+// situation is derived from the current HA alarm state, the
+// persons and the time of day, so a Ring schedule, an HA
+// automation or another app changing the panel is followed at
+// once — the morning disarm ends the night by itself.
+//   armed_away / entry delay / arming towards away -> away
+//   armed_home in the night window (22-09)          -> night
+//   everything else                                 -> home
+// armed_home in the evening is "home, secured", not night;
+// disarmed deep at night is home with the alarm off
+// (ventilating), and Nacht is the way back.
+export function situation(state, date = new Date()) {
+  const alarm = state.alarm?.state;
+  if (alarm === "armed_away" || alarm === "pending"
+      || (alarm === "arming" && alarmTarget(state.alarm) === "armed_away"))
+    return "away";
+  const hour = date.getHours() + date.getMinutes() / 60;
+  if (alarm === "armed_night"
+      || (["armed_home", "armed_custom_bypass"].includes(alarm)
+          && (hour >= 22 || hour < 9)))
+    return "night";
+  return "home";
+}
+
+export const isDeepNight = (date = new Date()) => {
+  const hour = date.getHours() + date.getMinutes() / 60;
+  return hour >= 22 || hour < 5;
+};
 
 export const openContacts = (state) =>
   (state.contacts || []).filter((c) => c.open);
@@ -187,12 +239,14 @@ export function wasteSlot(state) {
            urgent: days <= 1 };
 }
 
-// Headline truth in every mode (blind test 0.2.7): exceptions and
-// open contacts outrank the calm mode sentence, a triggered alarm
-// outranks everything, and "gesichert/ruhig" only appears when the
-// panel really is armed. One sentence, no banner needed.
+// Headline truth in every situation (blind test 0.2.7):
+// exceptions and open contacts outrank the calm sentence, a
+// triggered alarm outranks everything, and "gesichert/ruhig"
+// only appears when the panel really is armed. Presence is a
+// hint: nobody recognised is said as such, never as fact.
 export function headline(state, now = Date.now()) {
   const alarm = state.alarm?.state;
+  const date = new Date(now);
   if (alarm === "triggered") return ["Alarm ausgelöst.", "Bitte prüfen."];
   if (alarm === "pending") {
     const left = alarmDelayLeft(state.alarm, now);
@@ -220,22 +274,23 @@ export function headline(state, now = Date.now()) {
     return exc === 1
       ? ["Eine Sache", "braucht dich."]
       : [`${exc} Dinge`, "brauchen dich."];
-  if (state.mode === "away") {
-    if (state.settings?.leave_alarm && alarm && alarm !== "armed_away"
-        && alarm !== "arming" && alarm !== "pending")
-      return ["Nicht gesichert.", "Alarm ist aus."];
-    return ["Niemand zu Hause.", "Haus ist gesichert."];
-  }
-  if (state.mode === "night") {
-    if (state.settings?.night_alarm && alarm && alarm !== "armed_home"
-        && alarm !== "arming" && alarm !== "pending")
-      return ["Alarm ist aus.", "Haus ist nicht ruhig."];
-    return ["Gute Nacht.", "Haus ist ruhig."];
-  }
   const someoneHome = state.persons?.some((p) => p.home);
-  return someoneHome
-    ? ["Alles in Ordnung.", "Du bist zu Hause."]
-    : ["Alles in Ordnung.", "Niemand zu Hause."];
+  const sit = situation(state, date);
+  if (sit === "away")
+    return someoneHome
+      ? ["Jemand ist zu Hause.", "Alarm steht auf Abwesend."]
+      : ["Niemand zu Hause.", "Haus ist gesichert."];
+  if (sit === "night") return ["Gute Nacht.", "Haus ist ruhig."];
+  // Home. Deep night with the alarm off (ventilating, or a
+  // schedule disarmed early): say so, Nacht re-arms.
+  if (alarm === "disarmed" && isDeepNight(date))
+    return ["Alarm ist aus.", "Nacht läuft."];
+  if (someoneHome) return ["Alles in Ordnung.", "Du bist zu Hause."];
+  if (alarm?.startsWith("armed"))
+    return ["Haus ist gesichert.", "Niemand erkannt."];
+  if (alarm === "disarmed")
+    return ["Niemand erkannt.", "Alarm ist aus."];
+  return ["Alles in Ordnung.", "Anwesenheit unbekannt."];
 }
 
 // Who is still home — the partner guard on Verlassen names them
@@ -244,18 +299,23 @@ export const personsHome = (state) =>
   (state.persons || []).filter((p) => p.home);
 
 // Honest action subtitles from the active settings: Casa only
-// promises steps that are switched on. No heating claim where no
-// heating step exists (Ankommen/Aufstehen restore no schedule).
+// promises steps that are switched on. The alarm step always
+// runs when a panel exists; no heating claim where no heating
+// step exists (Ankommen/Aufstehen restore no schedule).
 export function actionSub(state, action) {
   const s = state.settings || {};
+  const alarm = state.alarm ? {
+    leave: "Alarm scharf", night: "Alarm Zuhause",
+    arrive: "Alarm aus", wake: "Alarm aus",
+  }[action] : null;
   const parts = {
-    leave: [s.leave_alarm && "Alarm scharf", s.leave_lights && "Licht aus",
+    leave: [alarm, s.leave_lights && "Licht aus",
             s.leave_heating && "Heizung 20°"],
-    night: [s.night_alarm && "Alarm Zuhause", s.night_lights && "Licht aus"],
-    arrive: [s.arrive_alarm && "Alarm aus", s.arrive_lights && "Licht an"],
-    wake: [s.arrive_alarm && "Alarm aus"],
+    night: [alarm, s.night_lights && "Licht aus"],
+    arrive: [alarm, s.arrive_lights && "Licht an"],
+    wake: [alarm],
   }[action] || [];
-  return parts.filter(Boolean).join(", ") || "Nur Modus wechseln";
+  return parts.filter(Boolean).join(", ") || "Keine Schritte aktiv";
 }
 
 // Stale state must look stale: offline or no fresh state for
@@ -267,10 +327,11 @@ export const isStale = (live, lastSeen, now = Date.now()) =>
 // Subline carries only facts no card/headline already states:
 // alarm and lamp counts live on their action cards, an open
 // contact in headline + Verlassen + status (0.2.1 redundancy cut).
-export function subline(state) {
+export function subline(state, date = new Date()) {
   const parts = [];
-  if (state.mode === "away" && state.mode_since)
-    parts.push(`Seit ${timeLabel(state.mode_since)}`);
+  // Away since = when the panel went armed_away (HA truth).
+  if (situation(state, date) === "away" && state.alarm?.since)
+    parts.push(`Seit ${timeLabel(state.alarm.since)}`);
   const temp = fmtTemp(state.temp);
   if (temp) parts.push(`${temp} drinnen`);
   const weather = weatherLabel(state.weather);
@@ -320,10 +381,10 @@ export function checklist(state) {
     { icon: "shield", title: "Alarm",
       sub: state.alarm?.state === "arming"
         ? alarmLabel(state.alarm)
-        : s.leave_alarm ? "Wird scharf · Abwesend" : "Bleibt unverändert",
+        : state.alarm ? "Wird scharf · Abwesend" : "Kein Alarm in HA",
       state: state.alarm?.state === "arming" ? "Läuft"
-        : s.leave_alarm ? "Auto" : "Aus",
-      cls: s.leave_alarm ? "ok" : "" });
+        : state.alarm ? "Auto" : "—",
+      cls: state.alarm ? "ok" : "" });
   return rows;
 }
 
@@ -410,17 +471,69 @@ export const updatesCount = (state) =>
   Math.max(0, Math.trunc(state?.updates) || 0);
 
 // Context primary action (0.2.9): card positions never move
-// (muscle memory), only the white highlight follows the time
-// of day. At 00:49 the sensible next step is Nacht, not
-// Verlassen. Alarm trouble outranks the clock.
+// (muscle memory), only the white highlight follows the
+// derived situation and the time of day. At 00:49 the sensible
+// next step is Nacht, not Verlassen. Alarm trouble outranks
+// the clock.
 export function primaryAction(state, date = new Date()) {
   const alarm = state.alarm?.state;
   if (["triggered", "pending"].includes(alarm)) return "alarm";
-  if (state.mode === "away") return "arrive";
+  const sit = situation(state, date);
+  if (sit === "away") return "arrive";
   const hour = date.getHours() + date.getMinutes() / 60;
   const weekend = [0, 6].includes(date.getDay());
   const sleepTime = hour >= 22 || hour < (weekend ? 9 : 5);
-  if (state.mode === "night")
+  if (sit === "night")
     return sleepTime ? "lights" : "wake";
   return sleepTime ? "night" : "leave";
+}
+
+// The complete Home view model, derived only from the HA state
+// Casa received (alarm, persons, contacts, exceptions, lights,
+// settings) plus the clock. main.jsx renders exactly this; the
+// state-matrix tests and scripts/state_emulator.mjs assert it
+// without a browser. There is deliberately no input for a stored
+// house mode: adding one to the state must not change the view.
+export function homeView(state, date = new Date()) {
+  const sit = situation(state, date);
+  const primary = primaryAction(state, date);
+  const open = openContacts(state);
+  const lights = lightsAction(state);
+  const card = (key, icon, title, sub, cls = "") => ({
+    key, icon, title, sub,
+    className: [cls, key === primary ? "primary" : ""]
+      .filter(Boolean).join(" "),
+  });
+  const alarmCard = card("alarm", "shield", "Alarm",
+    alarmLabel(state.alarm, date.getTime()),
+    alarmCardClass(state.alarm));
+  const lightsCard = card("lights", "bulb", lights.title, lights.sub);
+  const cards = sit === "away" ? [
+    card("arrive", "home", "Ankommen", actionSub(state, "arrive")),
+    alarmCard,
+    card("night", "moon", "Nacht", actionSub(state, "night")),
+    lightsCard,
+  ] : sit === "night" ? [
+    card("wake", "home", "Aufstehen", actionSub(state, "wake")),
+    alarmCard,
+    lightsCard,
+    card("leave", "leave", "Verlassen", "Alarm scharf, alles aus"),
+  ] : [
+    card("leave", "leave", "Verlassen", open.length
+      ? `Erst ${open.map((c) => c.name).join(", ")} schließen`
+      : actionSub(state, "leave")),
+    alarmCard,
+    lightsCard,
+    card("night", "moon", "Nacht", actionSub(state, "night")),
+  ];
+  return {
+    situation: sit,
+    headline: headline(state, date.getTime()),
+    subline: subline(state, date),
+    primary,
+    cards,
+    open,
+    summary: exceptionSummary(state),
+    waste: wasteSlot(state),
+  };
 }

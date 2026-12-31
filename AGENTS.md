@@ -2,8 +2,8 @@
 
 Binding for every agent (and human) working in this repository.
 Casa is the third app in the family after Climara (climate) and
-Huely (lights): a minimal Home Assistant control center — house
-mode, presence, alarm, cameras and exceptions at a glance. It is
+Huely (lights): a minimal Home Assistant control center — presence,
+alarm, cameras and exceptions at a glance. It is
 deliberately **not** another Apple Home: no tile grid, no device
 zoo. One status sentence, 3–4 actions, exceptions only. Deep
 control stays in Climara/Huely. Target quality: iOS App Store
@@ -61,6 +61,18 @@ Everything below was measured or decided in Climara/Huely
 - **Tests before every push:** backend `pytest` (`casa/test`),
   `ruff check casa/app casa/test scripts`, frontend `npm test`.
   Useful tests, not coverage theatre. All green, no exceptions.
+  The HA-input state matrix is part of that: backend
+  `test_state_matrix.py` sweeps alarm × presence × contact ×
+  motion through `derive()`, frontend `state-matrix.test.mjs`
+  sweeps alarm × time × presence × contact × exception
+  severity through `homeView()` (the exact model main.jsx
+  renders) and asserts headline, primary action and cards.
+  `node scripts/state_emulator.mjs` prints the same derivation
+  for an emulated day or one snapshot
+  (`--alarm armed_home --time 23:30 --home false --open`).
+  Any new alarm state, time rule or headline must extend the
+  matrix, and a stored mode smuggled into the input must keep
+  changing nothing.
 - **Performance check before every push that touches UI or API:**
   `python3 scripts/perf_check.py`, record before/after numbers
   (bundle gzip, state payload, latency) in commit or changelog.
@@ -99,17 +111,39 @@ Everything below was measured or decided in Climara/Huely
 
 ## Product rules (summary — DESIGN.md wins)
 
+- **Home Assistant is always the source of truth.** Casa is a
+  convenience UI/wrapper over HA, not a home backend or state
+  machine of its own. Structure, current values, alarm/presence
+  status and the derived situation come from HA entities,
+  registries, calendars and Recorder data at read time; external
+  changes (HA automations, Ring schedules, another app) win
+  immediately. The backend may proxy, batch, derive and cache,
+  and the frontend may show optimistic intent or an age-capped
+  session snapshot, but none of that is authoritative: it must
+  reconcile to HA and stale data must look stale. Local
+  persistence is only for preferences HA does not represent
+  (settings, app links, dismissed/snoozed exception UI memory).
+  A feature that needs durable house state must derive it from
+  HA or store it in HA (entity/helper/automation) — never add a
+  Casa mode, database or shadow state. Audit every new persisted
+  key against this rule.
 - **The HA setup defines the structure.** Persons, alarm panel,
   cameras and contacts are discovered from HA; Casa keeps no
   mapping configuration. A wrong-looking structure is fixed in
   Home Assistant, never worked around in the app.
-- **House mode is manual truth.** Zuhause/Abwesend/Nacht is set by
-  a tap and stored in an HA `input_select` helper when present
-  (app state otherwise), so automations and Casa share one state.
-  Presence (WiFi trackers) is only a hint and a suggestion
-  ("Ankommen?"), never an automatic mode switch: sleeping phones
-  drop off WiFi at night and must not flip the house to Abwesend.
-  Presence display uses a grace period before "away".
+- **Casa owns no house state (stateless, 0.2.11).** There is no
+  house mode in Casa and no helper: the situation
+  (Zuhause/Abwesend/Nacht) is derived from the current HA alarm
+  state, the persons and the time of day, so a Ring schedule, an
+  HA automation or another app changing the panel is followed at
+  once (morning disarm ends the night by itself). A stored mode
+  drifted against exactly those external changes — never
+  reintroduce one. Only preferences persist locally (settings,
+  app links, dismissed/snoozed exceptions). The alarm step is
+  the core of every house action and has no toggle. Presence
+  (WiFi trackers) is only a hint with a grace period before
+  "away": sleeping phones drop off WiFi at night, so nobody
+  recognised is said as such, never as fact.
 - **Exceptions only.** Nothing shows when everything is fine.
   Ring motion, open contacts, waste tomorrow appear as single
   lines; tapping goes deep. Whitespace is intentional.

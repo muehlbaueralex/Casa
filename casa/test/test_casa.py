@@ -26,7 +26,10 @@ def test_batch_plan_keeps_distinct():
 
 def test_derive_home_calm():
     state = main.derive(main._mock_raw())
-    assert state["mode"] in main.MODES
+    # Stateless: no house mode on the wire, HA alarm is truth.
+    assert "mode" not in state
+    assert "mode_since" not in state
+    assert "suggestion" not in state
     assert len(state["persons"]) == 2
     assert state["alarm"]["state"] in (
         "disarmed", "armed_home", "armed_away")
@@ -67,16 +70,38 @@ def test_motion_exception_and_dismiss():
         main.app_state["dismissed"].pop(exc[0]["id"], None)
 
 
-def test_mode_helper_wins():
-    raw = main._mock_raw()
-    raw["mode_helper"] = {"entity_id": "input_select.haus_modus",
-                          "state": "Nacht", "options": ["Zuhause", "Nacht"]}
-    assert main.derive(raw)["mode"] == "night"
+def test_no_own_house_state():
+    # No mode in app state, no helper in the template: external
+    # alarm changes are the only truth Casa follows.
+    assert "mode" not in main.app_state
+    assert "mode_since" not in main.app_state
+    assert "input_select" not in main.TEMPLATE
+    assert "mode_helper" not in main._mock_raw()
+    assert not hasattr(main, "_helper_plan")
+    # Alarm toggles are gone: the alarm step is the core.
+    assert not any(k.endswith("_alarm") for k in main.DEFAULT_SETTINGS)
+
+
+def test_old_state_file_mode_is_purged(tmp_path, monkeypatch):
+    import json
+    state_file = tmp_path / "casa-state.json"
+    state_file.write_text(json.dumps({
+        "mode": "night", "mode_since": "2026-12-31T00:00:00+00:00",
+        "settings": {"leave_alarm": False, "leave_lights": False},
+        "app_links": [], "dismissed": {}, "snoozed_until": None}))
+    monkeypatch.setattr(main, "STATE_FILE", state_file)
+    main.load_state()
+    saved = json.loads(state_file.read_text())
+    assert "mode" not in saved
+    assert "mode_since" not in saved
+    assert "leave_alarm" not in saved["settings"]
+    assert saved["settings"]["leave_lights"] is False
+    main.app_state["settings"]["leave_lights"] = True
 
 
 def test_leave_plan_explicit_targets():
     raw = main._mock_raw()
-    plan = main._mode_plan("leave", raw, None)
+    plan = main._action_plan("leave", raw, None)
     services = {(p["domain"], p["service"]) for p in plan}
     assert ("alarm_control_panel", "alarm_arm_away") in services
     assert ("light", "turn_off") in services
@@ -102,7 +127,7 @@ def test_backoff_capped():
 def test_lights_total_and_all_on_plan():
     raw = main._mock_raw()
     assert main.derive(raw)["lights_total"] == len(raw["light_ids"])
-    plan = main._mode_plan("all_on", raw, None)
+    plan = main._action_plan("all_on", raw, None)
     assert plan
     assert all(p["service"] == "turn_on" for p in plan)
 
@@ -165,19 +190,17 @@ def test_webrtc_signaling_translation():
     assert payload["dataChannel"] == "x"
 
 
-def test_exception_severity_motion_home_hint_away_needs():
+def test_exception_severity_motion_follows_alarm():
     raw = main._mock_raw()
     raw["motion_events"][0]["at"] = main._iso(2)
-    main.app_state["mode"] = "home"
+    raw["alarm"]["state"] = "disarmed"
     exc = [e for e in main.derive(raw)["exceptions"] if e["kind"] == "motion"]
     assert exc[0]["severity"] == "hint"
-    main.app_state["mode"] = "away"
-    try:
+    for armed in ("armed_away", "armed_home"):
+        raw["alarm"]["state"] = armed
         exc = [e for e in main.derive(raw)["exceptions"]
                if e["kind"] == "motion"]
-        assert exc[0]["severity"] == "needs"
-    finally:
-        main.app_state["mode"] = "home"
+        assert exc[0]["severity"] == "needs", armed
 
 
 def test_exception_severity_contact_needs_alarm_needs_waste_own_slot():
@@ -236,31 +259,56 @@ def test_waste_calendar_start_becomes_in_days():
     assert "states.switch" in main.TEMPLATE
 
 
-def test_helper_plan_separate_from_mode_plan():
+def test_action_plan_alarm_step_always_runs():
     raw = main._mock_raw()
-    raw["mode_helper"] = {"entity_id": "input_select.haus_modus",
-                          "state": "Zuhause",
-                          "options": ["Zuhause", "Abwesend", "Nacht"]}
-    assert all(c["domain"] != "input_select"
-               for c in main._mode_plan("leave", raw, None))
-    assert main._helper_plan("leave", raw)[0]["data"] == {"option": "Abwesend"}
+    raw["alarm"]["state"] = "disarmed"
+    for action, service in (("leave", "alarm_arm_away"),
+                            ("night", "alarm_arm_home")):
+        services = [c["service"] for c in main._action_plan(action, raw, None)]
+        assert service in services, action
+    raw["alarm"]["state"] = "armed_away"
+    services = [c["service"] for c in main._action_plan("arrive", raw, None)]
+    assert "alarm_disarm" in services
+
+
+def test_wake_disarms_and_external_disarm_needs_no_action():
+    import asyncio
+    # No redundant disarm call when the panel is already off.
+    raw = main._mock_raw()
+    raw["alarm"]["state"] = "disarmed"
+    assert main._action_plan("wake", raw, None) == []
+    raw["alarm"]["state"] = "armed_home"
+    plan = main._action_plan("wake", raw, None)
+    assert [c["service"] for c in plan] == ["alarm_disarm"]
+    # End to end: wake disarms; nothing local remembers a mode.
+    main.mock_raw["alarm"].update(state="armed_home", target=None)
+    result = asyncio.run(main.post_action(main.ActionIn(action="wake")))
+    assert result["ok"] is True, result
+    assert main.mock_raw["alarm"]["state"] == "disarmed"
+    assert "mode" not in result["state"]
 
 
 def test_all_on_dim_at_night():
     raw = main._mock_raw()
-    main.app_state["mode"] = "night"
-    try:
-        plan = main._mode_plan("all_on", raw, None)
-        assert all(p["data"] == {"brightness_pct": 25} for p in plan)
-    finally:
-        main.app_state["mode"] = "home"
+    # Armed-home panel counts as night, and so does deep night
+    # by HA's clock with the alarm off (ventilating).
+    raw["alarm"]["state"] = "armed_home"
+    raw["now"] = "2026-12-31T12:00:00+01:00"
+    plan = main._action_plan("all_on", raw, None)
+    assert all(p["data"] == {"brightness_pct": 25} for p in plan)
+    raw["alarm"]["state"] = "disarmed"
+    raw["now"] = "2026-12-31T02:00:00+01:00"
+    plan = main._action_plan("all_on", raw, None)
+    assert all(p["data"] == {"brightness_pct": 25} for p in plan)
+    raw["now"] = "2026-12-31T12:00:00+01:00"
+    plan = main._action_plan("all_on", raw, None)
+    assert all(p["data"] == {} for p in plan)
 
 
-def test_leave_rejected_alarm_keeps_mode():
+def test_leave_rejected_alarm_runs_nothing_else():
     import asyncio
     main.mock_raw["contacts"][1]["open"] = True
     main.mock_raw["alarm"]["state"] = "disarmed"
-    main.app_state["mode"] = "home"
     lights_before = main.mock_raw["lights_on"]
     old_timeout = main.ALARM_CONFIRM_TIMEOUT_S
     main.ALARM_CONFIRM_TIMEOUT_S = 0.4
@@ -268,7 +316,7 @@ def test_leave_rejected_alarm_keeps_mode():
         result = asyncio.run(main.post_action(main.ActionIn(action="leave")))
         assert result["ok"] is False
         assert "Terrassentür offen" in result["failures"][0]
-        assert main.app_state["mode"] == "home"
+        assert main.mock_raw["alarm"]["state"] == "disarmed"
         assert main.mock_raw["lights_on"] == lights_before
     finally:
         main.ALARM_CONFIRM_TIMEOUT_S = old_timeout

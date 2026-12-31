@@ -12,8 +12,8 @@ One screen answers in two seconds: *is home okay, and are we
 home or away?* Status sentence on top, 3–4 big actions, only
 exceptions below. No tile grid, no rooms, no device list — that
 is Apple Home / the HA dashboard, explicitly not Casa. Deep
-control lives in Climara and Huely; Casa coordinates the house
-mode across alarm, lights and heating.
+control lives in Climara and Huely; Casa coordinates alarm,
+lights and heating and derives the situation from HA state.
 
 ## Screens (optimized 0.2.4)
 
@@ -39,7 +39,7 @@ mode across alarm, lights and heating.
    derived live; "Trotzdem verlassen" or fix first.
 9. **Ankommen** — what was done (alarm off, lights, heating
    schedule, contacts), one "Zuhause" button.
-10. **Einstellungen** — house-mode behaviour toggles, which
+10. **Einstellungen** — action-step toggles (light/heating), which
     exceptions show, app links last.
 11. **Ausnahme-Detail** — snapshot + time, open camera, erledigt,
     1 Std. stumm.
@@ -83,10 +83,11 @@ mode across alarm, lights and heating.
   MEHR STEUERN removed — grouping carries the structure).
   Primary = white card; active = green tint. Context-aware
   (0.2.9): card positions never move (muscle memory), only the
-  white highlight follows mode + time of day — Nacht 22:00–05:00
-  (weekend until 09:00), Verlassen by day/evening, Ankommen
-  while away, Aufstehen on a night-mode morning (dim lights
-  deep at night); triggered/pending alarm outranks the clock.
+  white highlight follows the derived situation + time of day —
+  Nacht 22:00–05:00 (weekend until 09:00), Verlassen by
+  day/evening, Ankommen while away, Aufstehen on a night
+  morning (dim lights deep at night); triggered/pending alarm
+  outranks the clock.
   At 00:49 the next step is sleep, not leaving.
 - Rows: grouped card, 15 px, icon circle, title + sub, state or
   chevron right. Warn = orange tint, alert = red, ok = green.
@@ -144,18 +145,49 @@ mode across alarm, lights and heating.
 
 ## Semantics
 
-- **House mode** Zuhause/Abwesend/Nacht is set manually by tap,
-  stored in an HA `input_select` helper when one exists (shared
-  truth for automations), else app state in `/data`. Mode
-  actions coordinate: Verlassen = alarm arm_away + lights off +
-  heating away 20 °C; Nacht = arm_home + lights off; Ankommen /
-  Aufstehen = disarm (+ lights/heating schedule per settings).
-  Each step is an explicit target state, batched and parallel,
-  partial failures reported honestly in a toast.
+- **Home Assistant is always the source of truth.** Casa is a
+  convenience UI over HA, not its own backend/state machine:
+  every displayed house fact and the derived situation are read
+  or derived from current HA state, and external changes win at
+  once. Caches, optimistic intent and session hydration are
+  transient reconciliation aids only. Local persistence is
+  limited to preferences/UI memory listed below; durable house
+  state belongs in HA or is derived from HA, never stored as a
+  Casa shadow mode.
+- **Stateless situation (0.2.11):** Casa owns no house mode and
+  needs no HA helper. The situation is derived in the frontend
+  (`situation()` in logic.js) from the HA alarm state, the
+  persons and the time of day: armed_away / entry delay /
+  arming towards away = Abwesend; armed_home in the night
+  window 22–09 = Nacht; everything else = Zuhause (armed_home
+  in the evening is home, secured; disarmed deep at night is
+  home with the alarm off — ventilating — and Nacht re-arms).
+  External changes are followed at once: a Ring schedule or
+  automation disarming in the morning ends the night by
+  itself, no Aufstehen left behind. House actions coordinate:
+  Verlassen = alarm arm_away + lights off + heating away
+  20 °C; Nacht = arm_home + lights off; Ankommen / Aufstehen =
+  disarm (+ lights per settings). The alarm step is the core
+  of every action and has no toggle — without it the derived
+  situation could never change. Each step is an explicit
+  target state, batched and parallel, partial failures
+  reported honestly in a toast. Only preferences persist in
+  `/data/casa-state.json` (settings, app links, dismissed/
+  snoozed exceptions); a mode stored by older versions is
+  purged from the file on load. Home renders `homeView()`
+  (logic.js) and nothing else: HA state + clock in, headline,
+  primary action and cards out. That derivation is pinned by
+  the state matrix (backend `test_state_matrix.py`, frontend
+  `state-matrix.test.mjs`: golden cases, an exhaustive
+  alarm × time × presence × contact × exception sweep with
+  invariants, and an emulated day of external changes), and
+  `scripts/state_emulator.mjs` prints it without a browser.
 - **Presence** comes from `person.*` (WiFi/router trackers).
   Sleeping phones drop off WiFi, so presence is a hint with a
-  grace period, never the mode. If someone arrives while mode is
-  Abwesend, Casa suggests "Ankommen?" — it never switches alone.
+  grace period, never the situation. Nobody recognised is said
+  as such ("Niemand erkannt"), never as fact; someone recognised
+  home while armed away is named in the headline with
+  Ankommen primary.
 - **Alarm** is the first `alarm_control_panel.*`; arm home/away/
   disarm without code when HA requires none. If a code is
   required, Casa asks instead of failing silently.
@@ -200,26 +232,32 @@ mode across alarm, lights and heating.
   with camera/erledigt/stumm. Dismiss/snooze is app state;
   nothing is invented — unknown stays "Status unbekannt".
 - **Settings** toggles persist in `/data/casa-state.json`:
-  every mode step (alarm/light/heating per action) has its own
-  toggle, and action subtitles/checklist only promise steps that
-  are on — no heating claim without a heating step (0.2.7).
-  Tracker assignment stays HA UI.
-- **Alarm truth (0.2.7, blind test):** the house mode only
-  changes when the panel really took the requested state. The
-  alarm step runs first and alone; on rejection nothing else
-  runs, the mode stays, and the toast names the reason. The
-  headline tells the truth in every mode: triggered alarm and
+  the optional light/heating steps per action have toggles
+  (the alarm step always runs, see stateless situation), and
+  action subtitles/checklist only promise steps that are on —
+  no heating claim without a heating step (0.2.7). Tracker
+  assignment stays HA UI.
+- **Alarm truth (0.2.7, blind test):** the derived situation
+  only changes when the panel really took the requested state.
+  The alarm step runs first and alone; on rejection nothing
+  else runs and the toast names the reason. The headline tells
+  the truth in every situation: triggered alarm and
   Braucht-dich exceptions outrank the calm sentence in
   Abwesend/Nacht too, and "gesichert/ruhig" appears only when
-  the panel is armed. No optimistic house mode in the UI.
+  the panel is armed. No optimistic situation in the UI.
 - **Partner guard (0.2.7):** Verlassen names who is still home
   ("My bleibt zu Hause") and offers "Nur ich gehe" (no mode
   change) before "Trotzdem alle verlassen" — never arm away,
   lights off and heating down over a partner silently.
+- **Alarm card colour (0.2.11):** the Home Alarm card is
+  green whenever the panel is armed, in every situation and
+  however it was armed (Nacht, Verlassen or Alarm segment) —
+  colour follows the panel state alone (`alarmCardClass`).
+  Arming/entry delay is orange.
 - **Alarm segment (0.2.8)** Inaktiv/Zuhause/Abwesend sits on
   the Alarm screen (Inaktiv red when triggered), replacing the
   lone Alarm-aus button of 0.2.7 — the panel state is switchable
-  directly, not only via house-mode actions. No
+  directly, not only via house actions. No
   hardcoded reassurance ("Verbunden", "Ring Protect aktiv",
   "Alle verbunden") — availability is shown as discovered.
 - **Exit delay is button progress (0.2.8):** Zuhause and
@@ -286,12 +324,19 @@ placeholder until they fade in (0.1.2).
   live view has Ring-cloud negotiation latency (seconds to first
   frame) and can fail remotely without TURN — then snapshot +
   "In Ring öffnen" is the honest fallback.
-- Presence via WiFi lags and sleeps; grace + manual mode is the
-  clean answer, not GPS (unreliable for this household).
+- Presence via WiFi lags and sleeps; grace + honest wording
+  ("Niemand erkannt") is the clean answer, not GPS (unreliable
+  for this household). The derived situation cannot tell
+  armed_home-awake at 23:30 from night, nor a deep-night
+  ventilating disarm from an early schedule disarm — the clock
+  decides, and the headline says which state it read.
 - As an add-on panel Casa cannot be HA's default dashboard
   (only dashboards can); a fullscreen dashboard wrapper or a
   custom panel would be needed — undecided, not faked.
 
+- 0.2.11: stateless situation derived from HA alarm/persons/
+  time (no own house mode, alarm step is action core, old
+  stored mode purged); Home alarm card green whenever armed.
 - 0.2.10: alarm intent reconciliation (stale suppression,
   confirmation polling, deadline rollback + toast).
 - 0.2.9: context primary action by time of day.

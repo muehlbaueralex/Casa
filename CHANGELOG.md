@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.2.11
+
+- Stateless: Casa no longer owns a house mode. The situation
+  (Zuhause/Abwesend/Nacht) is derived from the current HA
+  alarm state, the persons and the time of day — armed_away
+  is Abwesend, armed_home in the night window (22–09) is
+  Nacht, everything else is Zuhause. A Ring schedule or
+  automation disarming in the morning ends the night by
+  itself; no "Aufstehen / Alarm aus" is left behind, and no
+  stored mode can drift against the panel. The HA helper
+  lookup is gone, a mode stored by older versions is purged
+  from the state file, and only preferences (settings, app
+  links, dismissed exceptions) persist. The alarm step is
+  the core of every house action and lost its settings
+  toggle; light/heating steps stay optional. Motion while
+  armed needs attention, disarmed at home it stays a hint;
+  nobody recognised is said as such, never as fact.
+
+- The stateless derivation is now pinned by an explicit
+  HA-input state matrix: backend tests sweep alarm × presence
+  × contact × motion through `derive()`, frontend tests sweep
+  alarm × time × presence × contact × exception severity
+  through `homeView()` — the exact headline/primary/cards
+  model Home renders — including an emulated day of external
+  changes and the proof that a stored mode changes nothing.
+  `scripts/state_emulator.mjs` prints the same derivation
+  without a browser.
+
+- Home alarm card is green whenever the panel is armed,
+  regardless of situation or whether it was armed via Nacht,
+  Verlassen or the Alarm segment. Before, arming via the
+  Alarm screen left the card grey with only "Scharf ·
+  Zuhause" text. Arming/entry delay stays orange.
+
 ## 0.2.10
 
 - Alarm intent reconciliation: tapping Zuhause/Inaktiv/Abwesend

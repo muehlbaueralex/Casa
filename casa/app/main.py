@@ -1,10 +1,13 @@
 """Casa - minimal Home Assistant control center.
 
-House mode, presence, alarm, cameras and exceptions at a glance.
-The HA setup defines the structure (persons, alarm panel, cameras,
-contacts are discovered); Casa keeps no mapping of its own. House
-mode is manual truth (HA input_select helper when present, app
-state otherwise); presence is only a hint, never an auto switch.
+Presence, alarm, cameras and exceptions at a glance. The HA
+setup defines the structure (persons, alarm panel, cameras,
+contacts are discovered); Casa keeps no mapping and no house
+state of its own. The situation is derived from the current HA
+alarm/person state and the time of day, so external changes
+(Ring schedule, automations, another app) are followed at once.
+Only preferences (settings, app links, dismissed exceptions)
+persist locally. Presence is a hint, never an auto switch.
 """
 import asyncio
 import copy
@@ -37,14 +40,16 @@ PRESENCE_GRACE_S = 30 * 60  # sleeping phones drop off WiFi
 CONTACT_EXCEPTION_S = 15 * 60
 MOTION_EXCEPTION_S = 30 * 60
 
+# The alarm step is the core of every house action and has no
+# toggle: without it Verlassen/Nacht/Ankommen would promise a
+# situation the derived state can never reach. Only the light
+# and heating steps are optional preferences.
 DEFAULT_SETTINGS = {
-    "leave_alarm": True, "leave_lights": True, "leave_heating": True,
-    "night_alarm": True, "night_lights": True,
-    "arrive_alarm": True, "arrive_lights": True,
+    "leave_lights": True, "leave_heating": True,
+    "night_lights": True, "arrive_lights": True,
     "exc_motion": True, "exc_contacts": True, "exc_waste": True,
     "app_links": True,
 }
-MODES = ("home", "away", "night")
 MAX_APP_LINKS = 2  # footer rows; Home never scrolls, exceptions included
 # Ring-style exit delay in mock mode: arm_away passes through
 # `arming` (button progress), arm_home/disarm are immediate.
@@ -78,7 +83,6 @@ MOCK_SCENARIO = os.getenv("MOCK_SCENARIO", "home")
 
 # ---------------------------------------------------------------- state
 app_state: dict[str, Any] = {
-    "mode": "home", "mode_since": None,
     "settings": dict(DEFAULT_SETTINGS),
     "app_links": [],
     "dismissed": {}, "snoozed_until": None,
@@ -117,9 +121,6 @@ def load_state() -> None:
         saved = json.loads(STATE_FILE.read_text())
     except (OSError, ValueError):
         return
-    if saved.get("mode") in MODES:
-        app_state["mode"] = saved["mode"]
-        app_state["mode_since"] = saved.get("mode_since")
     if isinstance(saved.get("settings"), dict):
         for key in DEFAULT_SETTINGS:
             if isinstance(saved["settings"].get(key), bool):
@@ -128,12 +129,20 @@ def load_state() -> None:
     if isinstance(saved.get("dismissed"), dict):
         app_state["dismissed"] = saved["dismissed"]
     app_state["snoozed_until"] = saved.get("snoozed_until")
+    # Migration (0.2.11): older versions persisted a house mode
+    # that drifted against external alarm changes. Rewrite the
+    # file without it so no house state survives on disk.
+    if "mode" in saved or "mode_since" in saved:
+        save_state()
 
 
 def save_state() -> None:
     try:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        STATE_FILE.write_text(json.dumps(app_state))
+        STATE_FILE.write_text(json.dumps({
+            key: app_state[key]
+            for key in ("settings", "app_links", "dismissed",
+                        "snoozed_until")}))
     except OSError:
         pass
 
@@ -145,12 +154,23 @@ def _iso(minutes_ago: float) -> str:
     return (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat()
 
 
+def _mock_now(scenario: str) -> str:
+    """Scenario clock for time-derived behaviour (deep-night dim)."""
+    hour = {"night": 2, "night-off": 2, "away": 10, "armed": 20,
+            "arming": 10, "pending": 18}.get(scenario)
+    now = datetime.now().astimezone()
+    if hour is not None:
+        now = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+    return now.isoformat()
+
+
 def _mock_raw() -> dict:
     """Deterministic mock in the exact shape the HA template returns.
     Generic names only (public repo). Scenario via MOCK_SCENARIO."""
     scenario = MOCK_SCENARIO
     away = scenario == "away"
-    night = scenario == "night"
+    # night-off: deep night, alarm disarmed (ventilating).
+    night = scenario in ("night", "night-off")
     exc = scenario == "exceptions"
     triggered = scenario == "triggered"
     arming = scenario == "arming"
@@ -170,7 +190,8 @@ def _mock_raw() -> dict:
                             "arming" if arming else
                             "pending" if pending else
                             "armed_away" if away else
-                            "armed_home" if night else "disarmed"),
+                            "armed_home" if scenario in ("night", "armed")
+                            else "disarmed"),
                   "target": "armed_away" if arming else None,
                   "delay": MOCK_EXIT_DELAY_S if arming or pending else None,
                   "code_required": False,
@@ -214,7 +235,7 @@ def _mock_raw() -> dict:
         "waste_start": None,
         "siren": {"entity_id": "switch.siren", "on": False},
         "chirps": {"entity_id": "switch.chirps", "on": True},
-        "mode_helper": None,
+        "now": _mock_now(scenario),
         # HA update.* entities in state "on" (skipped/current = off).
         "updates": int(os.getenv("MOCK_UPDATES", "3")),
     }
@@ -227,10 +248,6 @@ if MOCK and not app_state["app_links"]:
         {"path": "mock_light", "title": "Licht App", "sub": "Räume steuern"},
         {"path": "mock_heat", "title": "Heizung App", "sub": "Temperaturen"},
     ]
-if MOCK and MOCK_SCENARIO in ("away", "night", "arming", "pending"):
-    app_state["mode"] = ("away" if MOCK_SCENARIO in ("arming", "pending")
-                         else MOCK_SCENARIO)
-    app_state["mode_since"] = _iso(420 if MOCK_SCENARIO == "away" else 100)
 
 # ------------------------------------------------------------- HA access
 # One template render returns everything Casa shows. It is the single
@@ -239,7 +256,7 @@ TEMPLATE = """
 {% set ns = namespace(persons=[], contacts=[], cameras=[], lights=[],
                       climates=[], temps=[], motions=[], alarm=none,
                       weather=none, waste=none, siren=none, chirps=none,
-                      helper=none, keypad=false) %}
+                      keypad=false) %}
 {% for s in states.person %}
   {% set ns.persons = ns.persons + [{'entity_id': s.entity_id,
     'name': s.name, 'state': s.state,
@@ -317,13 +334,6 @@ TEMPLATE = """
                          'condition': s.state} %}
   {% endif %}
 {% endfor %}
-{% for s in states.input_select %}
-  {% if 'modus' in s.entity_id or 'mode' in s.entity_id
-        or 'casa' in s.entity_id %}
-    {% set ns.helper = {'entity_id': s.entity_id, 'state': s.state,
-      'options': s.attributes.get('options', [])} %}
-  {% endif %}
-{% endfor %}
 {{ {'persons': ns.persons, 'alarm': ns.alarm, 'contacts': ns.contacts,
     'keypad_motion': ns.keypad, 'cameras': ns.cameras,
     'motion_events': ns.motions,
@@ -334,7 +344,7 @@ TEMPLATE = """
     'weather': ns.weather, 'waste': ns.waste, 'siren': ns.siren,
     'updates': states.update | selectattr('state', 'eq', 'on')
       | list | count,
-    'chirps': ns.chirps, 'mode_helper': ns.helper} | tojson }}
+    'chirps': ns.chirps, 'now': now().isoformat()} | tojson }}
 """.strip()
 
 _client: httpx.AsyncClient | None = None
@@ -472,8 +482,6 @@ def _mock_service(domain: str, service: str, data: dict) -> None:
         for key in ("siren", "chirps"):
             if mock_raw[key] and mock_raw[key]["entity_id"] in ids:
                 mock_raw[key]["on"] = service == "turn_on"
-    elif domain == "input_select" and mock_raw["mode_helper"]:
-        mock_raw["mode_helper"]["state"] = data.get("option")
 
 
 # ------------------------------------------------------- live push (SSE)
@@ -620,12 +628,7 @@ def public_alarm(raw_alarm: dict | None) -> dict | None:
 def derive(raw: dict) -> dict:
     """Raw HA shape -> public state. Pure, unit-tested."""
     settings = app_state["settings"]
-    mode = app_state["mode"]
-    helper = raw.get("mode_helper")
-    if helper:
-        mapping = {"Zuhause": "home", "Abwesend": "away", "Nacht": "night",
-                    "home": "home", "away": "away", "night": "night"}
-        mode = mapping.get(helper.get("state"), mode)
+    alarm_state = (raw.get("alarm") or {}).get("state")
     persons = []
     for person in raw.get("persons", []):
         home = person["state"] == "home"
@@ -650,7 +653,12 @@ def derive(raw: dict) -> dict:
                         "title": f"Bewegung · {cam['name']}",
                         "sub": "Ring", "at": cam["last_motion"],
                         "camera_id": cam["entity_id"],
-                        "severity": "needs" if mode in ("away", "night") else "hint"})
+                        # Motion needs attention while the panel
+                        # is armed (away or home/night); disarmed
+                        # at home it is only someone walking past.
+                        "severity": "needs" if str(alarm_state).startswith(
+                            "armed") or alarm_state == "pending"
+                        else "hint"})
                 break
     if settings["exc_contacts"]:
         for contact in raw.get("contacts", []):
@@ -690,11 +698,7 @@ def derive(raw: dict) -> dict:
     elif waste and waste.get("in_days") is not None:
         waste = {"label": waste.get("label") or "Müll",
                  "in_days": waste["in_days"]}
-    suggestion = None
-    if mode == "away" and any(p["home"] for p in persons):
-        suggestion = "arrive"
     return {
-        "mode": mode, "mode_since": app_state["mode_since"],
         "persons": persons, "alarm": public_alarm(raw.get("alarm")),
         "contacts": raw.get("contacts", []),
         "keypad_motion": raw.get("keypad_motion", False),
@@ -704,7 +708,7 @@ def derive(raw: dict) -> dict:
         "temp": raw.get("temp"), "weather": raw.get("weather"),
         "waste": waste, "siren": raw.get("siren"),
         "chirps": raw.get("chirps"), "settings": settings,
-        "exceptions": exceptions, "suggestion": suggestion,
+        "exceptions": exceptions,
         "updates": max(0, int(raw.get("updates") or 0)),
         "app_links": app_state["app_links"],
         "mock": MOCK,
@@ -795,7 +799,7 @@ def backoff_delay(attempt: int, rand: float) -> float:
 
 RELEVANT_DOMAINS = {"person", "alarm_control_panel", "binary_sensor",
                     "camera", "light", "climate", "weather",
-                    "input_select", "switch", "event", "update"}
+                    "switch", "event", "update"}
 
 
 def ws_event_relevant(message: dict) -> bool:
@@ -955,15 +959,34 @@ class SwitchIn(BaseModel):
     on: bool
 
 
-def _mode_plan(action: str, raw: dict, code: str | None) -> list[dict]:
-    """Explicit target states per mode action, honouring settings."""
+def _is_night(raw: dict) -> bool:
+    """Deep night from HA state: armed-home panel or HA clock."""
+    if (raw.get("alarm") or {}).get("state") in (
+            "armed_home", "armed_night"):
+        return True
+    try:
+        hour = datetime.fromisoformat(str(raw.get("now"))).hour
+    except ValueError:
+        return False
+    return hour >= 22 or hour < 5
+
+
+def _action_plan(action: str, raw: dict, code: str | None) -> list[dict]:
+    """Explicit target states per house action.
+
+    The alarm step always runs (it is what makes the derived
+    situation change); light/heating steps honour settings."""
     s = app_state["settings"]
     plan: list[dict] = []
     alarm = raw.get("alarm")
     alarm_data = {"code": code} if code else {}
 
     def alarm_call(service: str) -> None:
-        if alarm:
+        # Already in the target state: skip the redundant call.
+        target = {"alarm_arm_away": "armed_away",
+                  "alarm_arm_home": "armed_home",
+                  "alarm_disarm": "disarmed"}[service]
+        if alarm and alarm.get("state") != target:
             plan.append({"domain": "alarm_control_panel",
                          "service": service,
                          "entity_id": alarm["entity_id"],
@@ -975,8 +998,7 @@ def _mode_plan(action: str, raw: dict, code: str | None) -> list[dict]:
                     for eid in raw.get("light_ids", []))
 
     if action == "leave":
-        if s["leave_alarm"]:
-            alarm_call("alarm_arm_away")
+        alarm_call("alarm_arm_away")
         if s["leave_lights"]:
             lights_off()
         if s["leave_heating"]:
@@ -984,13 +1006,11 @@ def _mode_plan(action: str, raw: dict, code: str | None) -> list[dict]:
                       "entity_id": eid, "data": {"temperature": AWAY_TEMP}}
                      for eid in raw.get("climate_ids", [])]
     elif action == "night":
-        if s["night_alarm"]:
-            alarm_call("alarm_arm_home")
+        alarm_call("alarm_arm_home")
         if s["night_lights"]:
             lights_off()
     elif action in ("arrive", "wake"):
-        if s["arrive_alarm"]:
-            alarm_call("alarm_disarm")
+        alarm_call("alarm_disarm")
         if action == "arrive" and s["arrive_lights"]:
             plan += [{"domain": "light", "service": "turn_on",
                       "entity_id": eid, "data": {"brightness_pct": 40}}
@@ -998,44 +1018,29 @@ def _mode_plan(action: str, raw: dict, code: str | None) -> list[dict]:
     elif action == "all_off":
         lights_off()
     elif action == "all_on":
-        # At night "Alles an" must not blast full brightness.
-        data = {"brightness_pct": 25} if app_state["mode"] == "night" else {}
+        # At night "Alles an" must not blast full brightness:
+        # armed-home panel or deep night by HA's clock.
+        data = {"brightness_pct": 25} if _is_night(raw) else {}
         plan += [{"domain": "light", "service": "turn_on",
                   "entity_id": eid, "data": data}
                  for eid in raw.get("light_ids", [])]
     return plan
 
 
-def _helper_plan(action: str, raw: dict) -> list[dict]:
-    helper = raw.get("mode_helper")
-    target = {"leave": "Abwesend", "night": "Nacht",
-              "arrive": "Zuhause", "wake": "Zuhause"}.get(action)
-    if helper and target and target in helper.get("options", []):
-        return [{"domain": "input_select", "service": "select_option",
-                 "entity_id": helper["entity_id"],
-                 "data": {"option": target}}]
-    return []
-
-
-# Alarm truth (blind test 0.2.7): the house mode only changes when
-# the alarm actually took the requested state. The alarm step runs
-# first and alone; on rejection nothing else runs and the mode
-# stays where it was — Casa never claims "gesichert" over a
-# disarmed panel.
+# Alarm truth (blind test 0.2.7): the derived situation only
+# changes when the alarm actually took the requested state. The
+# alarm step runs first and alone; on rejection nothing else
+# runs — Casa never claims "gesichert" over a disarmed panel.
 EXPECTED_ALARM = {"leave": "armed_away", "night": "armed_home",
                   "arrive": "disarmed", "wake": "disarmed"}
-ALARM_SETTING = {"leave": "leave_alarm", "night": "night_alarm",
-                 "arrive": "arrive_alarm", "wake": "arrive_alarm"}
 
 
 @app.post("/api/action")
 async def post_action(body: ActionIn):
-    targets = {"leave": "away", "night": "night",
-               "arrive": "home", "wake": "home"}
-    if body.action not in (*targets, "all_off", "all_on"):
+    if body.action not in (*EXPECTED_ALARM, "all_off", "all_on"):
         raise HTTPException(400, "Unbekannte Aktion")
     await store.refresh()
-    plan = _mode_plan(body.action, store.raw, body.code)
+    plan = _action_plan(body.action, store.raw, body.code)
     alarm_steps = [c for c in plan
                    if c["domain"] == "alarm_control_panel"]
     rest = [c for c in plan if c["domain"] != "alarm_control_panel"]
@@ -1051,15 +1056,11 @@ async def post_action(body: ActionIn):
             failures = [reason or
                         "Alarmstatus nicht bestätigt, bitte prüfen"]
     if failures:
-        # Mode unchanged, remaining steps not run: no false calm.
+        # Remaining steps not run: no false calm, and no local
+        # mode that could claim otherwise.
         return {"ok": False, "failures": failures,
                 "state": dict(store.state, live=store.live)}
-    failures = await run_plan(rest + _helper_plan(body.action, store.raw))
-    async with _lock:
-        if body.action in targets:
-            app_state["mode"] = targets[body.action]
-            app_state["mode_since"] = _iso(0)
-            save_state()
+    failures = await run_plan(rest)
     await store.refresh(force=True)
     return {"ok": not failures, "failures": failures,
             "state": dict(store.state, live=store.live)}

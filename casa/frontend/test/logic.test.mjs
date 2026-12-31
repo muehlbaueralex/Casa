@@ -19,14 +19,19 @@ test("ago labels", () => {
   assert.equal(agoLabel("2026-12-30T13:30:00Z", now), "vor 2 Std.");
 });
 
-test("headlines per mode and exceptions", () => {
-  const base = { persons: [{ home: true }], exceptions: [] };
-  assert.deepEqual(headline({ ...base, mode: "home" }),
+test("headlines per derived situation and exceptions", () => {
+  const noon = new Date(2026, 11, 31, 12).getTime();
+  const base = { persons: [{ home: true }], exceptions: [],
+                 contacts: [] };
+  assert.deepEqual(headline({ ...base,
+    alarm: { state: "disarmed" } }, noon),
     ["Alles in Ordnung.", "Du bist zu Hause."]);
-  assert.deepEqual(headline({ ...base, mode: "away" }),
+  assert.deepEqual(headline({ ...base, persons: [{ home: false }],
+    alarm: { state: "armed_away" } }, noon),
     ["Niemand zu Hause.", "Haus ist gesichert."]);
   assert.deepEqual(
-    headline({ ...base, mode: "home", exceptions: [{}, {}] }),
+    headline({ ...base, alarm: { state: "disarmed" },
+               exceptions: [{}, {}] }, noon),
     ["2 Dinge", "brauchen dich."]);
 });
 
@@ -41,7 +46,7 @@ import { alarmRejectToast, lightsAction, openLabel }
   from "../src/logic.js";
 
 test("open door is named, checklist says Tür not Fenster", () => {
-  const state = { mode: "home", persons: [{ home: true }], exceptions: [],
+  const state = { persons: [{ home: true }], exceptions: [],
     contacts: [{ name: "Terrassentür", kind: "door", open: true }],
     lights_on: 1 };
   assert.equal(openLabel(state), "Terrassentür offen");
@@ -104,14 +109,16 @@ test("live pill states", () => {
 import { subline, weatherLabel } from "../src/logic.js";
 
 test("subline has no alarm/lamp duplicates, only unique facts", () => {
-  const state = { mode: "home", temp: 22, lights_on: 5,
+  const state = { temp: 22, lights_on: 5,
     alarm: { state: "disarmed" },
     contacts: [{ name: "Terrassentür", kind: "door", open: true }] };
   assert.equal(subline({ ...state, weather: { temp: 7.7, condition: "rainy" } }),
     "22,0° drinnen · Draußen 7,7° · Regen");
-  assert.match(subline({ ...state, mode: "away",
-    mode_since: "2026-12-30T10:40:00Z" }), /^Seit \d{2}:\d{2} · 22,0° drinnen$/);
-  assert.equal(subline({ mode: "home", temp: null }), "");
+  // Away-since comes from the panel, not a stored mode.
+  assert.match(subline({ ...state,
+    alarm: { state: "armed_away", since: "2026-12-30T10:40:00Z" } }),
+    /^Seit \d{2}:\d{2} · 22,0° drinnen$/);
+  assert.equal(subline({ temp: null }), "");
 });
 
 test("weather label is German, unknown condition omitted", () => {
@@ -127,8 +134,10 @@ import { exceptionSummary } from "../src/logic.js";
 test("hint motion does not change headline, summary picks worst", () => {
   const hint = { kind: "motion", severity: "hint", title: "Bewegung" };
   const needs = { kind: "contact", severity: "needs", title: "Tür offen" };
-  const base = { mode: "home", persons: [{ home: true }], contacts: [] };
-  assert.deepEqual(headline({ ...base, exceptions: [hint] }),
+  const base = { persons: [{ home: true }], contacts: [],
+                 alarm: { state: "disarmed" } };
+  const noon = new Date(2026, 11, 31, 12).getTime();
+  assert.deepEqual(headline({ ...base, exceptions: [hint] }, noon),
     ["Alles in Ordnung.", "Du bist zu Hause."]);
   assert.equal(exceptionSummary({ exceptions: [hint] }).severity, "hint");
   const sum = exceptionSummary({ exceptions: [hint, needs] });
@@ -210,32 +219,60 @@ import { actionSub, isStale, personsHome } from "../src/logic.js";
 
 test("headline truth in away/night, triggered first", () => {
   const base = { persons: [{ home: false }], exceptions: [],
-                 contacts: [], settings: { leave_alarm: true,
-                                            night_alarm: true } };
-  assert.deepEqual(headline({ ...base, mode: "away",
-    alarm: { state: "disarmed" } }), ["Nicht gesichert.", "Alarm ist aus."]);
-  assert.deepEqual(headline({ ...base, mode: "away",
-    alarm: { state: "armed_away" } }),
+                 contacts: [] };
+  const at = (h, m = 0) => new Date(2026, 11, 31, h, m).getTime();
+  // Away is the armed_away panel; someone recognised home while
+  // armed away is named, not hidden behind "gesichert".
+  assert.deepEqual(headline({ ...base,
+    alarm: { state: "armed_away" } }, at(12)),
     ["Niemand zu Hause.", "Haus ist gesichert."]);
-  assert.deepEqual(headline({ ...base, mode: "night",
-    alarm: { state: "triggered" } }),
+  assert.deepEqual(headline({ ...base, persons: [{ home: true }],
+    alarm: { state: "armed_away" } }, at(12)),
+    ["Jemand ist zu Hause.", "Alarm steht auf Abwesend."]);
+  // Night is armed_home in the night window.
+  assert.deepEqual(headline({ ...base,
+    alarm: { state: "armed_home" } }, at(23, 30)),
+    ["Gute Nacht.", "Haus ist ruhig."]);
+  assert.deepEqual(headline({ ...base,
+    alarm: { state: "triggered" } }, at(2)),
     ["Alarm ausgelöst.", "Bitte prüfen."]);
-  assert.deepEqual(headline({ ...base, mode: "away",
+  assert.deepEqual(headline({ ...base,
     alarm: { state: "armed_away" },
-    exceptions: [{ severity: "needs" }] }),
+    exceptions: [{ severity: "needs" }] }, at(12)),
     ["Eine Sache", "braucht dich."]);
-  assert.deepEqual(headline({ ...base, mode: "night",
+  assert.deepEqual(headline({ ...base,
     alarm: { state: "armed_home" },
-    contacts: [{ name: "Terrassentür", kind: "door", open: true }] }),
+    contacts: [{ name: "Terrassentür", kind: "door", open: true }] },
+    at(23, 30)),
     ["Terrassentür ist offen.", "Bitte schließen."]);
+  // Morning disarm (Ring schedule) ends the night by itself:
+  // no Aufstehen, no "Nachtmodus läuft" left behind.
+  assert.deepEqual(headline({ ...base, persons: [{ home: true }],
+    alarm: { state: "disarmed" } }, at(7, 45)),
+    ["Alles in Ordnung.", "Du bist zu Hause."]);
+  // Deep night, alarm off (ventilating): honest, Nacht re-arms.
+  assert.deepEqual(headline({ ...base, persons: [{ home: true }],
+    alarm: { state: "disarmed" } }, at(2)),
+    ["Alarm ist aus.", "Nacht läuft."]);
+  // Armed home in the evening is home, secured — not night.
+  assert.deepEqual(headline({ ...base, persons: [{ home: true }],
+    alarm: { state: "armed_home" } }, at(20)),
+    ["Alles in Ordnung.", "Du bist zu Hause."]);
+  // Nobody recognised is a hint, never a fact.
+  assert.deepEqual(headline({ ...base,
+    alarm: { state: "disarmed" } }, at(12)),
+    ["Niemand erkannt.", "Alarm ist aus."]);
 });
 
 test("honest action subs, partner guard, stale", () => {
-  const state = { settings: { leave_alarm: true, leave_lights: false,
-    leave_heating: true, arrive_alarm: true, arrive_lights: true },
+  const state = { settings: { leave_lights: false,
+    leave_heating: true, arrive_lights: true },
+    alarm: { state: "disarmed" },
     persons: [{ name: "Anna", home: true }, { name: "Ben", home: false }] };
   assert.equal(actionSub(state, "leave"), "Alarm scharf, Heizung 20°");
   assert.equal(actionSub(state, "wake"), "Alarm aus");
+  assert.equal(actionSub({ settings: {}, alarm: null }, "night"),
+    "Keine Schritte aktiv");
   assert.deepEqual(personsHome(state).map((p) => p.name), ["Anna"]);
   assert.equal(isStale(true, 0, 10 ** 12), false);
   assert.equal(isStale(false, 1000, 1000 + 91000), true);
@@ -251,11 +288,13 @@ test("arming countdown and button progress from reported delay", () => {
                   delay: 30, since };
   const now = Date.parse(since) + 12000;
   assert.equal(alarmDelayLeft(alarm, now), 18);
+  // A since in the future (clock skew) never inflates the delay.
+  assert.equal(alarmDelayLeft(alarm, Date.parse(since) - 86400000), 30);
   assert.equal(alarmProgress(alarm, now), 0.4);
   assert.equal(countdownLabel(18), "0:18");
   assert.equal(alarmLabel(alarm, now), "Wird scharf · Abwesend · 0:18");
   assert.deepEqual(
-    headline({ mode: "away", persons: [], exceptions: [], contacts: [],
+    headline({ persons: [], exceptions: [], contacts: [],
                alarm }, now),
     ["Alarm wird scharf.", "Noch 0:18 Austrittszeit."]);
 });
@@ -269,7 +308,7 @@ test("arming without reported delay invents no seconds", () => {
 });
 
 test("pending is entry delay, disarming is honest", () => {
-  const base = { mode: "away", persons: [], exceptions: [], contacts: [] };
+  const base = { persons: [], exceptions: [], contacts: [] };
   assert.deepEqual(
     headline({ ...base, alarm: { state: "pending", delay: null } }),
     ["Eingangszeit läuft.", "Alarm jetzt deaktivieren."]);
@@ -279,10 +318,10 @@ test("pending is entry delay, disarming is honest", () => {
   assert.equal(alarmLabel({ state: "pending" }), "Eingangszeit läuft");
 });
 
-import { primaryAction } from "../src/logic.js";
+import { primaryAction, situation } from "../src/logic.js";
 
-test("primary action follows time of day, positions stable", () => {
-  const home = { mode: "home", alarm: { state: "disarmed" } };
+test("primary action follows situation and time, positions stable", () => {
+  const home = { alarm: { state: "disarmed" } };
   const wed = (h, m = 0) => new Date(2026, 11, 30, h, m);
   const sat = (h) => new Date(2026, 11, 26, h);
   assert.equal(primaryAction(home, wed(0, 49)), "night");
@@ -291,11 +330,36 @@ test("primary action follows time of day, positions stable", () => {
   assert.equal(primaryAction(home, wed(22, 30)), "night");
   assert.equal(primaryAction(home, sat(7)), "night");
   assert.equal(primaryAction(home, sat(10)), "leave");
-  assert.equal(primaryAction({ mode: "away" }, wed(1)), "arrive");
-  assert.equal(primaryAction({ mode: "night" }, wed(7)), "wake");
-  assert.equal(primaryAction({ mode: "night" }, wed(2)), "lights");
+  // Away/night derive from the panel, not a stored mode.
+  assert.equal(primaryAction(
+    { alarm: { state: "armed_away" } }, wed(1)), "arrive");
+  assert.equal(primaryAction(
+    { alarm: { state: "armed_home" } }, wed(7)), "wake");
+  assert.equal(primaryAction(
+    { alarm: { state: "armed_home" } }, wed(2)), "lights");
+  // Morning disarm: straight back to the day action.
+  assert.equal(primaryAction(home, wed(7, 45)), "leave");
   assert.equal(primaryAction({ ...home,
     alarm: { state: "triggered" } }, wed(7)), "alarm");
+});
+
+test("situation derives from alarm, persons and time only", () => {
+  const at = (h) => new Date(2026, 11, 31, h);
+  assert.equal(situation({ alarm: { state: "armed_away" } }, at(12)),
+    "away");
+  assert.equal(situation({ alarm: { state: "pending" } }, at(18)),
+    "away");
+  assert.equal(situation({ alarm: { state: "armed_home" } }, at(23)),
+    "night");
+  assert.equal(situation({ alarm: { state: "armed_home" } }, at(7)),
+    "night");
+  assert.equal(situation({ alarm: { state: "armed_home" } }, at(20)),
+    "home");
+  assert.equal(situation({ alarm: { state: "disarmed" } }, at(2)),
+    "home");
+  assert.equal(situation({ alarm: { state: "disarmed" } }, at(7)),
+    "home");
+  assert.equal(situation({}, at(12)), "home");
 });
 
 import { alarmIntent, reconcileAlarmIntent } from "../src/logic.js";
@@ -336,4 +400,28 @@ test("intent deadline rolls back, triggered never hidden", () => {
     { alarm: { state: "arming", target: "armed_away" } },
     alarmIntent("armed_away", t0), t0 + 100);
   assert.equal(away.intent, null);
+});
+
+import { alarmCardClass, alarmTargetForAction } from "../src/logic.js";
+
+test("alarm intent is the action core, no toggle", () => {
+  assert.equal(alarmTargetForAction(
+    { alarm: { state: "disarmed" } }, "wake"), null);
+  assert.equal(alarmTargetForAction(
+    { alarm: { state: "armed_home" } }, "wake"), "disarmed");
+  assert.equal(alarmTargetForAction(
+    { alarm: { state: "armed_home" } }, "night"), null);
+  assert.equal(alarmTargetForAction(
+    { alarm: { state: "disarmed" } }, "leave"), "armed_away");
+  assert.equal(alarmTargetForAction({ alarm: null }, "leave"), null);
+});
+
+test("alarm card green whenever armed, any situation or path", () => {
+  for (const st of ["armed_home", "armed_away", "armed_night",
+                    "armed_custom_bypass"])
+    assert.equal(alarmCardClass({ state: st }), "active", st);
+  assert.equal(alarmCardClass({ state: "arming" }), "arming");
+  assert.equal(alarmCardClass({ state: "pending" }), "arming");
+  assert.equal(alarmCardClass({ state: "disarmed" }), "");
+  assert.equal(alarmCardClass(null), "");
 });
