@@ -42,6 +42,8 @@ jobs:
           context: casa
           platforms: linux/amd64,linux/arm64
           push: true
+          provenance: false
+          sbom: false
           tags: |
             ghcr.io/muehlbaueralex/casa:${{ steps.version.outputs.version }}
             ghcr.io/muehlbaueralex/casa:latest
