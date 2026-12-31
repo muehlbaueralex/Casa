@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.12
+
+- Presence grace no longer overrides an away panel. Just
+  after leaving, both phones can still be inside the
+  sleeping-phone grace window while the alarm is already
+  armed away (or arming towards away); Casa painted them
+  green and claimed someone was home. While armed/arming
+  away, recently-away persons now read as away, so the
+  headline says nobody is home and the house is secured.
+  A person Home Assistant actually reports home still
+  counts and is named as before.
+
 ## 0.2.11
 
 - Stateless: Casa no longer owns a house mode. The situation

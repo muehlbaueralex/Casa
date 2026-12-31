@@ -46,10 +46,10 @@ def clean_preferences():
     main.app_state.update(saved)
 
 
-def raw_state(alarm, presence, contact, motion_minutes):
+def raw_state(alarm, presence, contact, motion_minutes, target=None):
     raw = main._mock_raw()
     raw["alarm"] = None if alarm is None else {
-        **raw["alarm"], "state": alarm, "target": None,
+        **raw["alarm"], "state": alarm, "target": target,
         "delay": None}
     person_state, person_age, _ = presence
     raw["persons"] = [
@@ -104,7 +104,12 @@ def test_derive_matrix_alarm_presence_contact_motion():
         else:
             assert state["alarm"]["state"] == alarm, label
 
-        assert state["persons"][0]["home"] is presence[2], label
+        # Presence grace never overrides an away-armed panel:
+        # just after leaving, phones are still inside the grace
+        # window but nobody is home.
+        expected_home = presence[2] and not (
+            alarm == "armed_away" and presence[0] != "home")
+        assert state["persons"][0]["home"] is expected_home, label
         assert state["persons"][1]["home"] is False, label
 
         by_kind = {e["kind"]: e["severity"]
@@ -131,6 +136,29 @@ def test_derive_threshold_boundaries():
     state = main.derive(raw)
     assert state["persons"][0]["home"] is False
     assert {e["kind"] for e in state["exceptions"]} == {"contact"}
+
+
+@pytest.mark.parametrize(("alarm", "target", "expected"), [
+    ("armed_away", None, False),
+    ("arming", "armed_away", False),
+    ("arming", "away", False),
+    ("arming", "armed_home", True),
+    ("armed_home", None, True),
+    ("disarmed", None, True),
+])
+def test_presence_grace_yields_to_away_panel(alarm, target, expected):
+    # Both phones left five minutes ago: inside the grace
+    # window, but an away panel is the stronger HA truth.
+    raw = raw_state(alarm, ("not_home", 5, True),
+                    (False, 300, False), 95, target=target)
+    raw["persons"][1].update(state="not_home", since=main._iso(5))
+    state = main.derive(raw)
+    assert [p["home"] for p in state["persons"]] == [expected, expected]
+
+    # A person HA actually reports home stays home even while
+    # armed away; only the grace inference is suppressed.
+    raw["persons"][0].update(state="home", since=main._iso(5))
+    assert main.derive(raw)["persons"][0]["home"] is True
 
 
 def test_preferences_gate_exceptions_not_situation_inputs():

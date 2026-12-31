@@ -184,10 +184,14 @@ lights and heating and derives the situation from HA state.
   `scripts/state_emulator.mjs` prints it without a browser.
 - **Presence** comes from `person.*` (WiFi/router trackers).
   Sleeping phones drop off WiFi, so presence is a hint with a
-  grace period, never the situation. Nobody recognised is said
-  as such ("Niemand erkannt"), never as fact; someone recognised
-  home while armed away is named in the headline with
-  Ankommen primary.
+  grace period, never the situation. The grace inference yields
+  to the panel: while armed away or arming towards away, a
+  recently-away phone no longer counts as home (just after
+  leaving both phones are still inside the grace window, but
+  nobody is home — 0.2.12). A person HA actually reports home
+  still counts and is named in the headline with Ankommen
+  primary. Nobody recognised is said as such ("Niemand
+  erkannt"), never as fact.
 - **Alarm** is the first `alarm_control_panel.*`; arm home/away/
   disarm without code when HA requires none. If a code is
   required, Casa asks instead of failing silently.
@@ -334,6 +338,7 @@ placeholder until they fade in (0.1.2).
   (only dashboards can); a fullscreen dashboard wrapper or a
   custom panel would be needed — undecided, not faked.
 
+- 0.2.12: presence grace yields to armed/arming-away panel.
 - 0.2.11: stateless situation derived from HA alarm/persons/
   time (no own house mode, alarm step is action core, old
   stored mode purged); Home alarm card green whenever armed.

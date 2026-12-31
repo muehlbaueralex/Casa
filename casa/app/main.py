@@ -157,7 +157,8 @@ def _iso(minutes_ago: float) -> str:
 def _mock_now(scenario: str) -> str:
     """Scenario clock for time-derived behaviour (deep-night dim)."""
     hour = {"night": 2, "night-off": 2, "away": 10, "armed": 20,
-            "arming": 10, "pending": 18}.get(scenario)
+            "arming": 10, "pending": 18, "away-recent": 14,
+            "arming-recent": 14}.get(scenario)
     now = datetime.now().astimezone()
     if hour is not None:
         now = now.replace(hour=hour, minute=0, second=0, microsecond=0)
@@ -168,21 +169,22 @@ def _mock_raw() -> dict:
     """Deterministic mock in the exact shape the HA template returns.
     Generic names only (public repo). Scenario via MOCK_SCENARIO."""
     scenario = MOCK_SCENARIO
-    away = scenario == "away"
+    away = scenario in ("away", "away-recent")
+    recent_away = scenario in ("away-recent", "arming-recent")
     # night-off: deep night, alarm disarmed (ventilating).
     night = scenario in ("night", "night-off")
     exc = scenario == "exceptions"
     triggered = scenario == "triggered"
-    arming = scenario == "arming"
+    arming = scenario in ("arming", "arming-recent")
     pending = scenario == "pending"
     return {
         "persons": [
             {"entity_id": "person.anna", "name": "Anna",
-             "state": "not_home" if away else "home",
-             "since": _iso(420 if away else 95)},
+             "state": "not_home" if away or recent_away else "home",
+             "since": _iso(5 if recent_away else 420 if away else 95)},
             {"entity_id": "person.ben", "name": "Ben",
              "state": "home" if night or scenario == "partner" else "not_home",
-             "since": _iso(300 if night else 240)},
+             "since": _iso(5 if recent_away else 300 if night else 240)},
         ],
         "alarm": {"entity_id": "alarm_control_panel.home",
                   "name": "Ring Alarm",
@@ -196,6 +198,7 @@ def _mock_raw() -> dict:
                   "delay": MOCK_EXIT_DELAY_S if arming or pending else None,
                   "code_required": False,
                   "since": _iso(0 if arming or pending else
+                                5 if recent_away else
                                 420 if away else 60)},
         "contacts": [
             {"entity_id": "binary_sensor.front_door", "name": "Eingangstür",
@@ -628,13 +631,24 @@ def public_alarm(raw_alarm: dict | None) -> dict | None:
 def derive(raw: dict) -> dict:
     """Raw HA shape -> public state. Pure, unit-tested."""
     settings = app_state["settings"]
-    alarm_state = (raw.get("alarm") or {}).get("state")
+    alarm = public_alarm(raw.get("alarm"))
+    alarm_state = (alarm or {}).get("state")
+    # Armed (or arming) away is stronger evidence than WiFi
+    # presence lag: just after leaving, both phones can still be
+    # inside the sleeping-phone grace window, but the panel
+    # already says nobody should be home. Grace must not paint
+    # them green or turn the headline into "someone is home".
+    away_armed = alarm_state == "armed_away" or (
+        alarm_state == "arming"
+        and (alarm or {}).get("target") == "armed_away")
     persons = []
     for person in raw.get("persons", []):
         home = person["state"] == "home"
         age = _age_s(person.get("since"))
-        # Grace: recently-away still counts home (sleeping phone).
-        if not home and age is not None and age < PRESENCE_GRACE_S:
+        # Grace: recently-away still counts home (sleeping phone),
+        # except while the panel is armed/arming away.
+        if not home and not away_armed and age is not None \
+                and age < PRESENCE_GRACE_S:
             home = True
         persons.append({"id": person["entity_id"], "name": person["name"],
                         "home": home, "since": person.get("since")})
@@ -673,7 +687,6 @@ def derive(raw: dict) -> dict:
                     "sub": "Türkontakt" if contact.get("kind") == "door"
                            else "Fensterkontakt",
                     "at": contact["since"], "severity": "needs"})
-    alarm = raw.get("alarm")
     if alarm and alarm.get("state") in ("triggered", "unavailable", "unknown"):
         exceptions.append({
             "id": "alarm", "kind": "alarm",
@@ -699,7 +712,7 @@ def derive(raw: dict) -> dict:
         waste = {"label": waste.get("label") or "Müll",
                  "in_days": waste["in_days"]}
     return {
-        "persons": persons, "alarm": public_alarm(raw.get("alarm")),
+        "persons": persons, "alarm": alarm,
         "contacts": raw.get("contacts", []),
         "keypad_motion": raw.get("keypad_motion", False),
         "cameras": cameras,

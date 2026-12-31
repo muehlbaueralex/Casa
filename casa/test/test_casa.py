@@ -42,6 +42,12 @@ def test_presence_grace():
     assert main.derive(raw)["persons"][0]["home"] is True
     raw["persons"][0]["since"] = main._iso(90)
     assert main.derive(raw)["persons"][0]["home"] is False
+    # Just left + panel armed/arming away: no grace, nobody home.
+    raw["persons"][0]["since"] = main._iso(5)
+    raw["alarm"].update(state="armed_away", target=None)
+    assert main.derive(raw)["persons"][0]["home"] is False
+    raw["alarm"].update(state="arming", target="armed_away")
+    assert main.derive(raw)["persons"][0]["home"] is False
 
 
 def test_open_contact_exception_after_threshold():
