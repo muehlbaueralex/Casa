@@ -49,6 +49,14 @@ MAX_APP_LINKS = 2  # footer rows; Home never scrolls, exceptions included
 # Ring-style exit delay in mock mode: arm_away passes through
 # `arming` (button progress), arm_home/disarm are immediate.
 MOCK_EXIT_DELAY_S = float(os.getenv("MOCK_EXIT_DELAY", "30"))
+# Ring/HA state lags the service call by seconds. Casa waits for
+# confirmation instead of reading one stale state right after
+# the call and falsely declaring rejection (segment bounced
+# Zuhause -> Inaktiv -> Zuhause, 2026-12-31).
+ALARM_CONFIRM_TIMEOUT_S = float(
+    os.getenv("CASA_ALARM_CONFIRM_TIMEOUT_S", "8"))
+ALARM_CONFIRM_POLL_S = 0.3
+MOCK_ALARM_LAG_S = float(os.getenv("MOCK_ALARM_LAG", "0"))
 # Last alarm target Casa itself requested. HA's `arming` state
 # does not say where it is heading (no standard next_state), so
 # the button that is loading is the one Casa tapped. Only used
@@ -413,6 +421,28 @@ async def _mock_finish_arming(gen: int) -> None:
         schedule_flush()
 
 
+def _mock_apply_alarm(service: str) -> None:
+    if service == "alarm_arm_away" and MOCK_EXIT_DELAY_S > 0:
+        # Ring exit delay: `arming` first, armed_away only
+        # after the countdown — the button shows progress.
+        mock_raw["alarm"].update(
+            state="arming", target="armed_away",
+            delay=MOCK_EXIT_DELAY_S, since=_iso(0))
+        try:
+            asyncio.get_running_loop().create_task(
+                _mock_finish_arming(_mock_alarm_gen))
+        except RuntimeError:
+            pass
+    else:
+        # Zuhause and Inaktiv are immediate (no exit delay).
+        mock_raw["alarm"].update(
+            state={"alarm_arm_away": "armed_away",
+                   "alarm_arm_home": "armed_home",
+                   "alarm_disarm": "disarmed"}.get(
+                       service, mock_raw["alarm"]["state"]),
+            target=None, delay=None, since=_iso(0))
+
+
 def _mock_service(domain: str, service: str, data: dict) -> None:
     global _mock_alarm_gen
     ids = data.get("entity_id", [])
@@ -421,25 +451,21 @@ def _mock_service(domain: str, service: str, data: dict) -> None:
                 c["open"] for c in mock_raw["contacts"]):
             return  # Ring-like rejection: open contact, state returns
         _mock_alarm_gen += 1
-        if service == "alarm_arm_away" and MOCK_EXIT_DELAY_S > 0:
-            # Ring exit delay: `arming` first, armed_away only
-            # after the countdown — the button shows progress.
-            mock_raw["alarm"].update(
-                state="arming", target="armed_away",
-                delay=MOCK_EXIT_DELAY_S, since=_iso(0))
+        gen = _mock_alarm_gen
+        if MOCK_ALARM_LAG_S > 0:
+            # Stale-state simulation: panel confirms late, the
+            # old state stays readable in between.
+            async def _lagged() -> None:
+                await asyncio.sleep(MOCK_ALARM_LAG_S)
+                if gen == _mock_alarm_gen:
+                    _mock_apply_alarm(service)
+                    schedule_flush()
             try:
-                asyncio.get_running_loop().create_task(
-                    _mock_finish_arming(_mock_alarm_gen))
+                asyncio.get_running_loop().create_task(_lagged())
             except RuntimeError:
-                pass
-        else:
-            # Zuhause and Inaktiv are immediate (no exit delay).
-            mock_raw["alarm"].update(
-                state={"alarm_arm_away": "armed_away",
-                       "alarm_arm_home": "armed_home",
-                       "alarm_disarm": "disarmed"}.get(
-                           service, mock_raw["alarm"]["state"]),
-                target=None, delay=None, since=_iso(0))
+                _mock_apply_alarm(service)
+            return
+        _mock_apply_alarm(service)
     elif domain == "light":
         mock_raw["lights_on"] = len(ids) if service == "turn_on" else 0
     elif domain == "switch":
@@ -1018,12 +1044,12 @@ async def post_action(body: ActionIn):
         _alarm_request.update(target=EXPECTED_ALARM.get(body.action),
                               at=time.monotonic())
         failures = await run_plan(alarm_steps)
-        await store.refresh(force=True)
         expected = EXPECTED_ALARM.get(body.action)
-        if not failures and expected:
+        if not failures and expected \
+                and not await wait_for_alarm(expected):
             reason = alarm_reject_reason(store.raw, expected)
-            if reason:
-                failures = [reason]
+            failures = [reason or
+                        "Alarmstatus nicht bestätigt, bitte prüfen"]
     if failures:
         # Mode unchanged, remaining steps not run: no false calm.
         return {"ok": False, "failures": failures,
@@ -1037,6 +1063,33 @@ async def post_action(body: ActionIn):
     await store.refresh(force=True)
     return {"ok": not failures, "failures": failures,
             "state": dict(store.state, live=store.live)}
+
+
+def alarm_confirmed(raw: dict, requested: str) -> bool:
+    """Panel took the intent: final state, or its transition."""
+    current = (raw.get("alarm") or {}).get("state")
+    if current == requested:
+        return True
+    return current == ("disarming" if requested == "disarmed"
+                       else "arming")
+
+
+async def wait_for_alarm(requested: str) -> bool:
+    """Poll until the panel confirms, deadline, or triggered.
+
+    One immediate read after the service call races Ring's
+    cloud lag and invents rejections; confirmation polling
+    with a bounded deadline is the standard reconciliation.
+    """
+    deadline = time.monotonic() + ALARM_CONFIRM_TIMEOUT_S
+    while True:
+        await store.refresh(force=True)
+        if alarm_confirmed(store.raw, requested):
+            return True
+        current = (store.raw.get("alarm") or {}).get("state")
+        if current == "triggered" or time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(ALARM_CONFIRM_POLL_S)
 
 
 def alarm_reject_reason(raw: dict, requested: str) -> str | None:
@@ -1074,11 +1127,10 @@ async def post_alarm(body: AlarmIn):
                                 "service": service,
                                 "entity_id": alarm["entity_id"],
                                 "data": data}])
-    await store.refresh(force=True)
-    if not failures:
+    if not failures and not await wait_for_alarm(body.mode):
         reason = alarm_reject_reason(store.raw, body.mode)
-        if reason:
-            failures = [reason]
+        failures = [reason or
+                    "Alarmstatus nicht bestätigt, bitte prüfen"]
     return {"ok": not failures, "failures": failures,
             "state": dict(store.state, live=store.live)}
 

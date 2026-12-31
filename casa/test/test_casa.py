@@ -262,6 +262,8 @@ def test_leave_rejected_alarm_keeps_mode():
     main.mock_raw["alarm"]["state"] = "disarmed"
     main.app_state["mode"] = "home"
     lights_before = main.mock_raw["lights_on"]
+    old_timeout = main.ALARM_CONFIRM_TIMEOUT_S
+    main.ALARM_CONFIRM_TIMEOUT_S = 0.4
     try:
         result = asyncio.run(main.post_action(main.ActionIn(action="leave")))
         assert result["ok"] is False
@@ -269,6 +271,7 @@ def test_leave_rejected_alarm_keeps_mode():
         assert main.app_state["mode"] == "home"
         assert main.mock_raw["lights_on"] == lights_before
     finally:
+        main.ALARM_CONFIRM_TIMEOUT_S = old_timeout
         main.mock_raw["contacts"][1]["open"] = False
 
 
@@ -311,3 +314,52 @@ def test_public_alarm_target_and_delay_attrs():
     alarm = main.derive(raw)["alarm"]
     assert alarm["target"] is None
     assert alarm["delay"] is None
+
+
+def test_alarm_confirmed_transitions():
+    raw = main._mock_raw()
+    raw["alarm"]["state"] = "disarmed"
+    assert main.alarm_confirmed(raw, "armed_home") is False
+    raw["alarm"]["state"] = "arming"
+    assert main.alarm_confirmed(raw, "armed_home") is True
+    assert main.alarm_confirmed(raw, "disarmed") is False
+    raw["alarm"]["state"] = "disarming"
+    assert main.alarm_confirmed(raw, "disarmed") is True
+
+
+def test_alarm_late_confirmation_no_false_rejection():
+    # Ring lag: state stays stale ~0.6 s after the call, then
+    # confirms. wait_for_alarm must not declare rejection.
+    import asyncio
+    main.mock_raw["alarm"].update(state="disarmed", target=None)
+    for c in main.mock_raw["contacts"]:
+        c["open"] = False
+    old_lag, old_timeout = main.MOCK_ALARM_LAG_S, \
+        main.ALARM_CONFIRM_TIMEOUT_S
+    main.MOCK_ALARM_LAG_S = 0.6
+    main.ALARM_CONFIRM_TIMEOUT_S = 3.0
+    try:
+        result = asyncio.run(
+            main.post_alarm(main.AlarmIn(mode="armed_home")))
+        assert result["ok"] is True, result
+        assert result["state"]["alarm"]["state"] == "armed_home"
+    finally:
+        main.MOCK_ALARM_LAG_S, main.ALARM_CONFIRM_TIMEOUT_S = \
+            old_lag, old_timeout
+        main.mock_raw["alarm"].update(state="disarmed", target=None)
+
+
+def test_alarm_unconfirmed_times_out_with_reason():
+    import asyncio
+    main.mock_raw["alarm"].update(state="disarmed", target=None)
+    main.mock_raw["contacts"][1]["open"] = True
+    old_timeout = main.ALARM_CONFIRM_TIMEOUT_S
+    main.ALARM_CONFIRM_TIMEOUT_S = 0.4
+    try:
+        result = asyncio.run(
+            main.post_alarm(main.AlarmIn(mode="armed_home")))
+        assert result["ok"] is False
+        assert "Terrassentür offen" in result["failures"][0]
+    finally:
+        main.ALARM_CONFIRM_TIMEOUT_S = old_timeout
+        main.mock_raw["contacts"][1]["open"] = False

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.10
+
+- Alarm intent reconciliation: tapping Zuhause/Inaktiv/Abwesend
+  paints an honest pending transition (the target button
+  pulses smoothly until the panel confirms, then settles into
+  the stable colour — no spinner)
+  and stale panel states inside the confirmation window can no
+  longer bounce the segment back. The backend polls for panel
+  confirmation (8 s) instead of reading one stale state right
+  after the call; only on deadline does Casa roll back to the
+  real state with a reason toast. Latest intent wins, a
+  triggered alarm is never hidden.
+
 ## 0.2.9
 
 - Context primary action: card positions stay stable, the white
@@ -15,7 +28,7 @@
   replaces the lone Alarm-aus button; rejection toast unchanged.
 - Alarm transitions handled honestly: Zuhause and Inaktiv are
   immediate, Abwesend runs the exit delay as progress in the
-  button itself (spinner, fill, countdown when the panel
+  button itself (pulsing button, fill, countdown when the panel
   reports a delay; indeterminate when it does not — no invented
   seconds), Inaktiv cancels during the delay, and the headline
   never claims "gesichert" while arming. Entry delay

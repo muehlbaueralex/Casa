@@ -131,15 +131,17 @@ h2{margin:20px 0 8px}
 .done-btn svg{width:17px;height:17px}
 .rows.compact .row{padding:11px 16px}
 .action.arming{background:#332211}.action.arming span{color:#ffb340}
-.seg button{position:relative;overflow:hidden;min-height:52px}
+.seg button{position:relative;overflow:hidden;min-height:52px;transition:background-color .5s ease,color .5s ease,box-shadow .5s ease}
 .seg button:disabled{opacity:.55}
-.seg button.loading{color:#fff;background:#1c1c1e;opacity:1}
-.seg-progress{position:absolute;inset:0 auto 0 0;background:rgba(255,159,10,.5);transition:width 1s linear}
-.seg-progress.indeterminate{width:45%;animation:seg-sweep 1.4s ease-in-out infinite}
-@keyframes seg-sweep{0%{transform:translateX(-110%)}100%{transform:translateX(240%)}}
+/* Pending alarm intent: the whole button breathes until the panel
+   confirms, then settles into the stable .on colour — no spinner. */
+.seg button.loading{color:#fff;background:#3a2a16;opacity:1;animation:seg-pulse 1.7s ease-in-out infinite}
+@keyframes seg-pulse{0%,100%{background-color:#2b2114;box-shadow:inset 0 0 0 1px rgba(255,159,10,.18)}50%{background-color:#5a3d16;box-shadow:inset 0 0 0 1px rgba(255,159,10,.55)}}
+.seg-progress{position:absolute;inset:0 auto 0 0;background:rgba(255,159,10,.45);transition:width 1s linear}
 .seg-label{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:7px}
 .seg-label small{margin:0;color:#ffb340;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
-.spinner{width:15px;height:15px;flex:none;border-radius:50%;border:2px solid rgba(255,255,255,.25);border-top-color:#ff9f0a;animation:spin .8s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
+.seg button.danger.loading{animation-name:seg-pulse-danger}
+@keyframes seg-pulse-danger{0%,100%{background-color:#c9342c;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15)}50%{background-color:#ff453a;box-shadow:inset 0 0 0 1px rgba(255,255,255,.5)}}
 .seg button.danger .seg-progress{background:rgba(255,255,255,.28)}
 .seg button.danger .seg-label small{color:#fff}
+@media (prefers-reduced-motion:reduce){.seg button.loading{animation:none;background:#4a3517}.seg button.danger.loading{background:#d63a31}}

@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { actionSub, agoLabel, alarmDelayLeft, alarmLabel, alarmProgress,
-         alarmRejectToast, alarmTarget, checklist, countdownLabel,
+         alarmIntent, alarmRejectToast, alarmTarget, checklist, countdownLabel,
+         reconcileAlarmIntent,
          contactKind, appPanels, exceptionSummary, headline, hintExceptions,
          isStale, lightsAction, MAX_APP_LINKS, needsExceptions, livePill,
          motionLabel, personsHome, primaryAction, selectedAppLinks, unselectedAppPanels,
@@ -58,16 +59,30 @@ function useCasaState() {
   });
   const lastAction = useRef(0);
   const pending = useRef(null);
+  const intent = useRef(null);
+  const intentTimer = useRef(null);
+  const onIntentTimeout = useRef(null);
+  const rawState = useRef(null);
 
   const apply = useCallback((next, force = false) => {
     // Optimistic guard: never paint over a tap younger than 600 ms.
     if (!force && Date.now() - lastAction.current <600) {
       pending.current = next;
       setTimeout(() => {
-        if (pending.current) { setState(pending.current); pending.current = null; }
+        if (pending.current) apply(pending.current, true);
       }, 650);
       return;
     }
+    pending.current = null;
+    rawState.current = next;
+    // Alarm intent reconciliation: a stale alarm state inside
+    // the confirmation window never bounces the segment back.
+    const rec = reconcileAlarmIntent(next, intent.current);
+    intent.current = rec.intent;
+    if (!rec.intent) clearTimeout(intentTimer.current);
+    if (rec.timedOut || rec.failed)
+      onIntentTimeout.current?.(next);
+    next = rec.state;
     setState(next);
     setLastSeen(Date.now());
     try {
@@ -113,10 +128,22 @@ function useCasaState() {
     return () => clearInterval(id);
   }, [live, refresh]);
 
-  const post = useCallback(async (path, body, optimistic) => {
+  const post = useCallback(async (path, body, optimistic, intentTarget) => {
     // Tap throttle: duplicate taps within 200 ms (~5/s) coalesce.
     if (Date.now() - lastAction.current <200) return { ok: true };
     lastAction.current = Date.now();
+    if (intentTarget) {
+      // Latest intent wins; deadline rolls back + toasts once.
+      intent.current = alarmIntent(intentTarget);
+      clearTimeout(intentTimer.current);
+      intentTimer.current = setTimeout(() => {
+        if (!intent.current || !rawState.current) return;
+        const target = intent.current.target;
+        intent.current = null;
+        apply(rawState.current, true);
+        onIntentTimeout.current?.(rawState.current, target);
+      }, intent.current.deadline - Date.now());
+    }
     if (optimistic) setState((s) => (s ? optimistic(s) : s));
     const started = Date.now();
     try {
@@ -125,6 +152,10 @@ function useCasaState() {
         body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
+      if (intentTarget && data.failures?.length) {
+        intent.current = null;
+        clearTimeout(intentTimer.current);
+      }
       if (data.state) apply(data.state, true);
       // Reconcile behind the optimistic paint.
       setTimeout(refresh, Math.max(0, 900 - (Date.now() - started)));
@@ -146,7 +177,7 @@ function useCasaState() {
     return () => clearInterval(id);
   }, [transitioning]);
   return { state, live, lastSeen, stale: isStale(live, lastSeen),
-           refresh, post };
+           refresh, post, onIntentTimeout };
 }
 
 const Row = ({ icon, title, sub, right, cls = "", onClick }) => {
@@ -578,7 +609,10 @@ function Alarm({ state, back, post, toast, showToast }) {
   const [tapTarget, setTapTarget] = useState(null);
   const transitioning = ["arming", "pending", "disarming"]
     .includes(alarm?.state);
-  const target = transitioning ? alarmTarget(alarm, tapTarget) : tapTarget;
+  const target = transitioning
+    ? alarmTarget(alarm, tapTarget)
+      || (alarm?.state === "disarming" ? "disarmed" : null)
+    : tapTarget;
   useEffect(() => {
     if (!transitioning && alarm?.state === tapTarget) setTapTarget(null);
   }, [alarm?.state, tapTarget, transitioning]);
@@ -588,14 +622,14 @@ function Alarm({ state, back, post, toast, showToast }) {
     if (!alarm || alarm.state === mode) return;
     if (transitioning && mode !== "disarmed") return;
     setTapTarget(mode);
-    const optimistic = mode === "armed_away"
-      // Exit delay: never claim armed_away before the panel does.
-      ? (s) => ({ ...s, alarm: { ...s.alarm, state: "arming",
-          target: "armed_away", delay: null, delay_until: null,
-          since: new Date().toISOString() } })
-      : (s) => ({ ...s, alarm: { ...s.alarm, state: mode,
-          target: null, delay: null, delay_until: null } });
-    const data = await post("api/alarm", { mode }, optimistic);
+    // Intent paints as transition, never as confirmed final
+    // state: the target button pulses until Ring confirms,
+    // stale states cannot bounce the segment back (0.2.10).
+    const optimistic = (s) => ({ ...s, alarm: { ...s.alarm,
+      state: mode === "disarmed" ? "disarming" : "arming",
+      target: mode, delay: null, delay_until: null,
+      since: new Date().toISOString() } });
+    const data = await post("api/alarm", { mode }, optimistic, mode);
     const msg = alarmRejectToast(data.state || state, mode,
                                  data.failures || []);
     if (msg) { setTapTarget(null); showToast(msg); }
@@ -611,9 +645,11 @@ function Alarm({ state, back, post, toast, showToast }) {
     : "";
   const sub = !alarm ? "Kein Alarm gefunden"
     : alarm.state === "arming"
-      ? left != null
-        ? `Austrittszeit · noch ${countdownLabel(left)} · Haus jetzt verlassen`
-        : "Austrittszeit läuft · Haus jetzt verlassen"
+      ? target === "armed_away"
+        ? left != null
+          ? `Austrittszeit · noch ${countdownLabel(left)} · Haus jetzt verlassen`
+          : "Austrittszeit läuft · Haus jetzt verlassen"
+        : "Anlage bestätigt den Status"
     : alarm.state === "pending"
       ? left != null
         ? `Noch ${countdownLabel(left)} · Alarm jetzt deaktivieren`
@@ -645,18 +681,15 @@ function Alarm({ state, back, post, toast, showToast }) {
               aria-pressed={alarm.state === mode}
               aria-label={loading
                 ? `${label}, ${alarm.state === "pending"
-                    ? "Eingangszeit läuft" : "Austrittszeit läuft"}${
+                    ? "Eingangszeit läuft"
+                    : alarm.state === "disarming"
+                      ? "wird deaktiviert" : "wird scharf"}${
                     left != null ? `, noch ${left} Sekunden` : ""}`
                 : label}>
-              {loading && (
-                <span className={`seg-progress${
-                  determinate ? "" : " indeterminate"}`}
-                  style={determinate
-                    ? { width: `${Math.round(progress * 100)}%` }
-                    : undefined} />)}
+              {determinate && (
+                <span className="seg-progress"
+                  style={{ width: `${Math.round(progress * 100)}%` }} />)}
               <span className="seg-label">
-                {loading && alarm.state !== "pending" && left == null && (
-                  <span className="spinner" aria-hidden="true" />)}
                 {label}
                 {loading && left != null && (
                   <small>{countdownLabel(left)}</small>)}
@@ -986,7 +1019,8 @@ function ExceptionDetail({ exc, go, home, back, post }) {
 }
 
 function App() {
-  const { state, post, stale, lastSeen, refresh } = useCasaState();
+  const { state, post, stale, lastSeen, refresh, onIntentTimeout } =
+    useCasaState();
   const [stack, setStack] = useState(() => {
     const initial = location.hash.replace("#", "");
     if (initial.startsWith("camera:"))
@@ -1007,16 +1041,33 @@ function App() {
     setToastText(text);
     setTimeout(() => setToastText(""), 4200);
   };
+  // Intent deadline expired / definitive contradiction: the
+  // real state is already painted again, toast names why.
+  onIntentTimeout.current = (real, target) => {
+    const msg = alarmRejectToast(real, target || real.alarm?.state);
+    showToast(msg || "Alarmstatus nicht bestätigt, bitte prüfen");
+  };
   const act = async (action, next = null) => {
     // No optimistic house mode: the mode (and its calm headline)
     // only appears once the alarm really took the state. Lights
     // still paint same-frame.
+    const alarmTargetFor = { leave: state.settings?.leave_alarm
+                               && "armed_away",
+                             night: state.settings?.night_alarm
+                               && "armed_home",
+                             arrive: state.settings?.arrive_alarm
+                               && "disarmed",
+                             wake: state.settings?.arrive_alarm
+                               && "disarmed" }[action] || null;
     const data = await post("api/action", { action }, (s) => ({
       ...s,
       ...(action === "all_off" ? { lights_on: 0 } : {}),
       ...(action === "all_on"
         ? { lights_on: s.lights_total ?? s.lights_on } : {}),
-    }));
+      ...(alarmTargetFor && s.alarm ? { alarm: { ...s.alarm,
+        state: alarmTargetFor === "disarmed" ? "disarming" : "arming",
+        target: alarmTargetFor, delay: null, delay_until: null } } : {}),
+    }), alarmTargetFor);
     if (data.failures?.length) showToast(data.failures[0]);
     if (next && data.ok !== false) go(next);
   };

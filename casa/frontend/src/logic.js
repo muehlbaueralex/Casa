@@ -104,6 +104,47 @@ export function lightsAction(state) {
         sub: total ? `Alle ${total} ${lamp(total)} aus` : "Keine Lampen" };
 }
 
+// Intent-based reconciliation (0.2.10): Ring/HA state can lag
+// the tap by seconds. A stale contradicting state (still
+// "disarmed" right after tapping Zuhause) must never paint over
+// the intent and bounce the segment back. The intent shows as
+// an honest transition (arming/disarming, pulsing button) until the panel confirms, a real transition towards
+// the target takes over, or the deadline expires — only then
+// does Casa roll back to the real state and toast the reason.
+// Latest intent wins: tapping Inaktiv during arming replaces it.
+export const ALARM_INTENT_TIMEOUT_MS = 12000;
+
+export function alarmIntent(target, now = Date.now()) {
+  return { target, started: now,
+           deadline: now + ALARM_INTENT_TIMEOUT_MS };
+}
+
+const intentTransition = (target) =>
+  target === "disarmed" ? "disarming" : "arming";
+
+export function reconcileAlarmIntent(state, intent, now = Date.now()) {
+  if (!intent || !state?.alarm) return { state, intent: null };
+  const current = state.alarm.state;
+  const transition = intentTransition(intent.target);
+  // Confirmed final state, or the panel's own transition towards
+  // the target: real state wins, intent is done.
+  if (current === intent.target
+      || (current === transition
+          && alarmTarget(state.alarm, intent.target) === intent.target))
+    return { state, intent: null };
+  // Definitive contradiction (triggered/unavailable) is never
+  // hidden behind an intent.
+  if (["triggered", "unavailable", "unknown"].includes(current))
+    return { state, intent: null, failed: true };
+  if (now >= intent.deadline)
+    return { state, intent: null, timedOut: true };
+  // Stale contradicting state inside the window: keep every
+  // other field fresh, overlay only the pending transition.
+  return { intent, state: { ...state, alarm: { ...state.alarm,
+    state: transition, target: intent.target,
+    delay: null, delay_until: null } } };
+}
+
 export function alarmRejectToast(state, requested, failures = []) {
   if (failures.length)
     return failures[0].startsWith("Alarm bleibt")

@@ -225,8 +225,8 @@ mode across alarm, lights and heating.
 - **Exit delay is button progress (0.2.8):** Zuhause and
   Inaktiv switch immediately; Abwesend runs the Ring exit
   delay, so the Abwesend button itself is the progress bar
-  (spinner + fill + countdown when the panel reports a delay
-  length/end time; indeterminate sweep when it does not — HA
+  (pulsing button + fill + countdown when the panel reports a delay
+  length/end time; plain pulse when it does not — HA
   has no standard remaining-time attribute and Ring reports
   only the `arming` state, so Casa invents no seconds).
   Casa never claims `armed_away`/"gesichert" during `arming`:
@@ -235,6 +235,19 @@ mode across alarm, lights and heating.
   the transition ends. `pending` is the entry delay
   ("Eingangszeit läuft", Inaktiv red with progress), never
   "Wird scharf"; `disarming` says so too.
+- **Alarm intent reconciliation (0.2.10):** Ring/HA state lags
+  the tap by seconds, so a stale contradicting state must never
+  paint over the tap (segment bounced Zuhause → Inaktiv →
+  Zuhause). Standard strategy, applied: optimistic intent
+  shown as honest transition (arming/disarming, the target
+  button pulses smoothly until confirmation, then settles
+  into the stable colour — no spinner, never claimed final), stale-state suppression inside
+  the confirmation window while other fields stay fresh,
+  backend confirmation polling (8 s, 0.3 s interval) instead
+  of one immediate read, deadline rollback to the real state
+  with reason toast, latest intent wins (Inaktiv cancels),
+  triggered/unavailable never hidden. Frontend window 12 s
+  covers backend wait + push lag.
 - **Motion erledigen (0.2.7):** the Home hint row carries a
   quiet check button (erledigt in place); tapping opens the
   exception detail with camera, erledigt and 1 Std. stumm —
@@ -279,6 +292,8 @@ placeholder until they fade in (0.1.2).
   (only dashboards can); a fullscreen dashboard wrapper or a
   custom panel would be needed — undecided, not faked.
 
+- 0.2.10: alarm intent reconciliation (stale suppression,
+  confirmation polling, deadline rollback + toast).
 - 0.2.9: context primary action by time of day.
 - 0.2.8: Home title removed (content up, icons stay),
   Alarm Inaktiv/Zuhause/Abwesend segment, exit-delay button

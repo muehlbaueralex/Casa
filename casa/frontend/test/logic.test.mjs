@@ -297,3 +297,43 @@ test("primary action follows time of day, positions stable", () => {
   assert.equal(primaryAction({ ...home,
     alarm: { state: "triggered" } }, wed(7)), "alarm");
 });
+
+import { alarmIntent, reconcileAlarmIntent } from "../src/logic.js";
+
+test("stale alarm state never bounces intent back", () => {
+  const t0 = 1000000;
+  const intent = alarmIntent("armed_home", t0);
+  const stale = { alarm: { state: "disarmed", name: "Ring" },
+                  lights_on: 2 };
+  const rec = reconcileAlarmIntent(stale, intent, t0 + 1500);
+  assert.equal(rec.state.alarm.state, "arming");
+  assert.equal(rec.state.alarm.target, "armed_home");
+  assert.equal(rec.state.lights_on, 2); // other fields stay fresh
+  assert.equal(rec.intent, intent);
+  // Panel confirms: real state wins, intent clears.
+  const done = reconcileAlarmIntent(
+    { alarm: { state: "armed_home" } }, intent, t0 + 3000);
+  assert.equal(done.intent, null);
+  assert.equal(done.state.alarm.state, "armed_home");
+});
+
+test("intent deadline rolls back, triggered never hidden", () => {
+  const t0 = 1000000;
+  const intent = alarmIntent("armed_home", t0);
+  const late = reconcileAlarmIntent(
+    { alarm: { state: "disarmed" } }, intent, t0 + 12000);
+  assert.equal(late.timedOut, true);
+  assert.equal(late.state.alarm.state, "disarmed");
+  const trig = reconcileAlarmIntent(
+    { alarm: { state: "triggered" } }, intent, t0 + 100);
+  assert.equal(trig.failed, true);
+  assert.equal(trig.state.alarm.state, "triggered");
+  // Disarm intent shows disarming, arming-away transition confirms.
+  const dis = reconcileAlarmIntent({ alarm: { state: "armed_home" } },
+    alarmIntent("disarmed", t0), t0 + 100);
+  assert.equal(dis.state.alarm.state, "disarming");
+  const away = reconcileAlarmIntent(
+    { alarm: { state: "arming", target: "armed_away" } },
+    alarmIntent("armed_away", t0), t0 + 100);
+  assert.equal(away.intent, null);
+});

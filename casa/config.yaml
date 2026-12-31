@@ -1,5 +1,5 @@
 name: Casa
-version: "0.2.9"
+version: "0.2.10"
 slug: casa
 image: ghcr.io/muehlbaueralex/casa
 description: Minimal Home Assistant control center
